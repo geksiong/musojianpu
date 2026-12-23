@@ -1,0 +1,629 @@
+import { DEFAULT_SHORTHANDS, lookupDecoration, lookupNavigation, suggestDecoration } from './decorations.js';
+import { add, compare, frac, mul, toNumber, type Fraction } from './fraction.js';
+import { tokenizeLyrics } from './lyrics.js';
+import type {
+  Accidental, Annotation, Block, Change, Decoration, Diagnostic, EndBarline, Extension, GraceGroup, Hairpin,
+  Header, Measure, Meter, MusicLine, NavigationMark, Note, Pitch, Score, Slur, SourceRange, StartBarline,
+  Tempo, Tuplet, Voice
+} from './types.js';
+
+const PITCH = "(##|bb|[#b=])?([1-7])([',]*)";
+const PITCH_G = new RegExp(PITCH, 'g');
+const NOTE = /^(##|bb|[#b=])?([0-7])([',]*)([/.]*)(~?)/;
+const CHORD = new RegExp(`^\\[((?:${PITCH})+)\\]([/.]*)(~?)`);
+const GRACE = new RegExp(`^(?:${PITCH}/*|\\s)*$`);
+const BARLINE = /^(?::\|\|:|:\|:|::|:\|\||:\||\|\]|\|\||\|:|\|)/;
+const VOLTA = /^\[(\d+(?:[,-]\d+)*)\.\]?/;
+/** `(p:`, `(p:q:` or `(p:q:r:`; a colon before `|` belongs to a repeat sign. */
+const TUPLET = /^\(([2-9]):(?:([1-9]?):(?:([1-9]?):)?)?(?!\|)/;
+/** How many normal notes a tuplet of p replaces when q is not given. */
+const TUPLET_NORMAL: Record<number, number> = { 2: 3, 3: 2, 4: 3, 5: 4, 6: 4, 7: 4, 8: 6, 9: 8 };
+const START_MARKS = new Set<NavigationMark>(['segno', 'coda']);
+
+type Playable = Note | Extension;
+
+interface Bar {
+  duration: Fraction;
+  meter?: Meter | 'free';
+  /** Repeats, double bars and endings may legitimately split a bar. */
+  mayBeShort: boolean;
+  source: SourceRange;
+}
+
+/** State that survives line breaks, kept per voice. */
+interface VoiceState {
+  meter?: Meter | 'free';
+  number: number;
+  bars: Bar[];
+  openBar?: Bar;
+  /** The last bar line was a repeat or double bar, so the next bar may be its other half. */
+  afterSplit: boolean;
+  nextStart?: StartBarline;
+  slurs: { start?: Note; end?: Note; tier: number; source: SourceRange }[];
+  hairpin?: { type: Hairpin['type']; start: Playable; source: SourceRange };
+  tie?: { note: Note; source: SourceRange };
+}
+
+/** Parses a score. Never throws: problems are listed in `diagnostics` and the rest is still parsed. */
+export function parse(text: string): Score {
+  return new Parser(text).run();
+}
+
+class Parser {
+  private header: Header = { subtitles: [], composers: [], key: 'C', settings: {} };
+  private voices: Voice[] = [];
+  private blocks: Block[] = [];
+  private slurs: Slur[] = [];
+  private tuplets: Tuplet[] = [];
+  private hairpins: Hairpin[] = [];
+  private diagnostics: Diagnostic[] = [];
+
+  private shorthands = new Map(Object.entries(DEFAULT_SHORTHANDS));
+  private states = new Map<string, VoiceState>();
+  private voice = '1';
+  private lastLine?: MusicLine;
+  private pendingChanges: Change[] = [];
+  private inBody = false;
+  private nextId = 1;
+  private nextBeam = 1;
+
+  constructor(private text: string) {}
+
+  run(): Score {
+    let start = 0;
+    for (const raw of this.text.split('\n')) {
+      const line = raw.replace(/(^|[^\\])%.*$/, '$1').trimEnd();
+      const indent = line.length - line.trimStart().length;
+      if (line.trim()) this.line(line.slice(indent), start + indent);
+      start += raw.length + 1;
+    }
+    this.finish();
+    if (this.voices.length === 0) this.voices.push({ id: '1' });
+    this.diagnostics.sort((a, b) => a.source.start - b.source.start);
+    const { header, voices, blocks, slurs, tuplets, hairpins, diagnostics } = this;
+    return { header, voices, blocks, slurs, tuplets, hairpins, diagnostics };
+  }
+
+  private report(severity: Diagnostic['severity'], code: string, message: string, source: SourceRange) {
+    const lineStart = this.text.lastIndexOf('\n', source.start - 1) + 1;
+    const line = this.text.slice(0, lineStart).split('\n').length;
+    this.diagnostics.push({ severity, code, message, source, line, column: source.start - lineStart + 1 });
+  }
+
+  private state(): VoiceState {
+    let s = this.states.get(this.voice);
+    if (!s) {
+      s = { meter: this.header.meter, number: 0, bars: [], afterSplit: false, slurs: [] };
+      this.states.set(this.voice, s);
+      if (!this.voices.some(v => v.id === this.voice)) this.voices.push({ id: this.voice });
+    }
+    return s;
+  }
+
+  // ---- Lines and fields ----
+
+  private line(line: string, start: number) {
+    const field = line.match(/^([A-Za-z]):(?!\|)\s*(.*)$/);
+    if (field) this.field(field[1]!, field[2]!.replaceAll('\\%', '%'), { start, end: start + line.length });
+    else this.music(line, start);
+  }
+
+  private field(name: string, value: string, source: SourceRange) {
+    const h = this.header;
+    switch (name) {
+      case 'X': return;
+      case 'T':
+        if (h.title === undefined) h.title = value;
+        else h.subtitles.push(value);
+        return;
+      case 'C': h.composers.push(value); return;
+      case 'Z': h.arranger = value; return;
+      case 'K': case 'M': case 'Q': {
+        const change = this.change(name, value, source);
+        if (!change) return;
+        if (this.inBody) this.pendingChanges.push(change);
+        else {
+          if (change.key) h.key = change.key;
+          if (change.meter) h.meter = change.meter;
+          if (change.tempo) h.tempo = change.tempo;
+        }
+        return;
+      }
+      case 'I': {
+        const m = value.match(/^([\w-]+)\s+(.+)$/);
+        if (m) h.settings[m[1]!.toLowerCase()] = m[2]!;
+        else this.report('error', 'bad-field', 'Write settings as "I:name value", e.g. "I:instrument erhu"', source);
+        return;
+      }
+      case 'U': {
+        const m = value.match(/^([A-Za-z])\s*=\s*!([^!]+)!$/);
+        if (m && m[1] !== 'b') this.shorthands.set(m[1]!, m[2]!);
+        else this.report('error', 'bad-field', 'Write shorthands as "U:n = !name,name!"; the letter b is reserved for flats', source);
+        return;
+      }
+      case 'V': this.selectVoice(value, source); return;
+      case 'P': case 'N':
+        this.blocks.push({ kind: name === 'P' ? 'section' : 'text', text: value, source });
+        return;
+      case 'w': this.lyrics(value, source); return;
+      case 'L':
+        this.report('error', 'unknown-field', 'There is no L: field: a plain digit is always a quarter note. For lyrics use w:', source);
+        return;
+      default:
+        this.report('warning', 'unknown-field', `Unknown field "${name}:" was ignored`, source);
+    }
+  }
+
+  private selectVoice(value: string, source: SourceRange) {
+    const m = value.match(/^([^\s"=]+)(?:\s+name="([^"]*)")?\s*$/);
+    if (!m) return this.report('error', 'bad-field', 'Write voices as V:1 or V:1 name="二胡"', source);
+    this.voice = m[1]!;
+    const known = this.voices.find(v => v.id === this.voice);
+    if (!known) this.voices.push(m[2] ? { id: this.voice, name: m[2] } : { id: this.voice });
+    else if (m[2]) known.name = m[2];
+  }
+
+  private change(field: string, value: string, source: SourceRange): Change | undefined {
+    const bad = (hint: string) => this.report('error', 'bad-field', `Cannot read "${field}:${value}"; ${hint}`, source);
+    const v = value.trim();
+    if (field === 'K') {
+      const m = v.replace('♯', '#').replace('♭', 'b').match(/^(?:1\s*=\s*)?(?:([A-G])([#b]?)|([#b])([A-G]))$/);
+      if (m) return { kind: 'change', source, key: (m[1] ?? m[4]!) + (m[2] || m[3] || '') };
+      bad('write a key such as K:G, K:Bb or K:1=G');
+    } else if (field === 'M') {
+      if (v === 'none' || v === 'free') return { kind: 'change', source, meter: 'free' };
+      const m = (v === 'C' ? '4/4' : v === 'C|' ? '2/2' : v).match(/^([1-9]\d*)\/(1|2|4|8|16|32)$/);
+      if (m) return { kind: 'change', source, meter: { numerator: +m[1]!, denominator: +m[2]! } };
+      bad('write a meter such as M:4/4, or M:none for free rhythm');
+    } else {
+      const m = v.match(/^(?:"([^"]*)")?\s*(?:(?:([1-9]\d*)\/([1-9]\d*)\s*=\s*)?([1-9]\d*))?$/);
+      if (m && v) {
+        const tempo: Tempo = {};
+        if (m[1]) tempo.text = m[1];
+        if (m[4]) {
+          tempo.beat = m[2] ? frac(+m[2], +m[3]!) : frac(1, 4);
+          tempo.bpm = +m[4];
+        }
+        return { kind: 'change', source, tempo };
+      }
+      bad('write a tempo such as Q:84, Q:1/8=120 or Q:"Andante" 72');
+    }
+    return undefined;
+  }
+
+  // ---- Music ----
+
+  private music(line: string, lineStart: number) {
+    this.inBody = true;
+    const inlineVoice = line.match(/^\[V:([^\]]*)\]\s*/);
+    let i = 0;
+    if (inlineVoice) {
+      i = inlineVoice[0].length;
+      this.selectVoice(inlineVoice[1]!.trim(), { start: lineStart, end: lineStart + i });
+    }
+
+    const vs = this.state();
+    const measures: Measure[] = [];
+    let measure: Measure | undefined;
+    let previous: Measure | undefined;
+    let lastNote: Note | undefined;
+    let beam: Note[] = [];
+    let tuplet: { number: number; ratio: Fraction; left: number; first?: Note; last?: Note; source: SourceRange } | undefined;
+    let volta: { label: string; source: SourceRange } | undefined;
+    let grace: { group: GraceGroup; source: SourceRange } | undefined;
+    let decorations: Decoration[] = [];
+    let annotations: Annotation[] = [];
+    let decorationSource: SourceRange | undefined;
+    let hairpinStart: Hairpin['type'] | undefined;
+    let hairpinEnd = false;
+
+    const at = (length: number): SourceRange => ({ start: lineStart + i, end: lineStart + i + length });
+    const hasEvents = (m: Measure) => m.items.some(x => x.kind !== 'change');
+
+    const ensureMeasure = (startBarline?: StartBarline): Measure => {
+      if (!measure) {
+        if (!vs.openBar) vs.number++;
+        const begin = startBarline === '|' || !startBarline ? vs.nextStart ?? startBarline : startBarline;
+        vs.nextStart = undefined;
+        measure = { number: vs.number, startMarks: [], endMarks: [], items: [], source: at(0) };
+        if (begin) measure.startBarline = begin;
+        measures.push(measure);
+      }
+      if (volta) {
+        if (hasEvents(measure)) this.report('error', 'misplaced-ending', 'An ending must start at the beginning of a bar', volta.source);
+        else measure.volta = volta.label;
+        volta = undefined;
+      }
+      for (const c of this.pendingChanges.splice(0)) applyChange(c, measure);
+      return measure;
+    };
+
+    const applyChange = (c: Change, m: Measure) => {
+      m.items.push(c);
+      if (c.meter) vs.meter = c.meter;
+    };
+
+    const endBeam = () => {
+      if (beam.length > 1) {
+        for (const n of beam) n.beam = this.nextBeam;
+        this.nextBeam++;
+      }
+      beam = [];
+    };
+
+    const endTuplet = () => {
+      if (!tuplet) return;
+      if (tuplet.left > 0) {
+        this.report('warning', 'incomplete-tuplet', `This tuplet needs ${tuplet.left} more note(s) before the bar or line ends`, tuplet.source);
+      }
+      if (tuplet.first && tuplet.last) {
+        this.tuplets.push({ start: tuplet.first.id, end: tuplet.last.id, number: tuplet.number });
+      }
+      tuplet = undefined;
+    };
+
+    const attachGraceAfter = () => {
+      if (!grace) return;
+      if (lastNote?.pitches.length) lastNote.graceAfter = grace.group;
+      else this.report('warning', 'stray-grace', 'These grace notes have no note to attach to', grace.source);
+      grace = undefined;
+    };
+
+    /** Common handling for anything that takes up time. */
+    const place = (event: Playable) => {
+      const m = ensureMeasure();
+      if (!hasEvents(m) && !vs.openBar) {
+        const split = vs.afterSplit || m.startBarline === '|:' || m.startBarline === '||' || m.volta !== undefined;
+        vs.openBar = { duration: frac(0), meter: vs.meter, mayBeShort: split, source: { ...event.source } };
+      }
+      const bar = vs.openBar!;
+      bar.duration = add(bar.duration, event.duration);
+      bar.source.end = event.source.end;
+      m.items.push(event);
+      m.source.end = event.source.end;
+      event.decorations = decorations;
+      event.annotations = annotations;
+      decorations = [];
+      annotations = [];
+      if (hairpinEnd) {
+        if (vs.hairpin) this.hairpins.push({ type: vs.hairpin.type, start: vs.hairpin.start.id, end: event.id });
+        vs.hairpin = undefined;
+        hairpinEnd = false;
+      }
+      if (hairpinStart) {
+        vs.hairpin = { type: hairpinStart, start: event, source: decorationSource! };
+        hairpinStart = undefined;
+      }
+      decorationSource = undefined;
+    };
+
+    const placeNote = (pitches: Pitch[], lengthMarks: string, tie: boolean, source: SourceRange) => {
+      const underlines = lengthMarks.split('/').length - 1;
+      const dots = lengthMarks.length - underlines;
+      if (underlines > 4 || dots > 2) {
+        this.report('error', 'bad-length', 'A note can have at most four "/" and two "."', source);
+      }
+      // One dot multiplies by 3/2, two by 7/4.
+      let duration = frac(2 ** (dots + 1) - 1, 2 ** dots * 2 ** underlines);
+      if (tuplet) duration = mul(duration, tuplet.ratio);
+      const note: Note = {
+        kind: 'note', id: `n${this.nextId++}`, source, duration, decorations: [], annotations: [],
+        pitches, underlines, dots, tie, lyrics: []
+      };
+      if (grace) {
+        if (pitches.length) note.graceBefore = grace.group;
+        else attachGraceAfter();
+        grace = undefined;
+      }
+      if (underlines === 0) endBeam();
+      place(note);
+      if (underlines > 0) beam.push(note);
+
+      if (tuplet) {
+        tuplet.first ??= note;
+        tuplet.last = note;
+        if (--tuplet.left === 0) endTuplet();
+      }
+      for (const slur of vs.slurs) {
+        slur.start ??= note;
+        slur.end = note;
+      }
+      if (vs.tie) {
+        const from = vs.tie.note.pitches;
+        if (!pitches.some(p => from.some(q => p.degree === q.degree && p.octave === q.octave))) {
+          this.report('warning', 'bad-tie', 'A tie "~" must lead to the same pitch; use ( ) for a slur', vs.tie.source);
+          vs.tie.note.tie = false;
+        }
+        vs.tie = undefined;
+      }
+      if (tie) vs.tie = { note, source };
+      lastNote = note;
+    };
+
+    const decorate = (names: string, source: SourceRange) => {
+      decorationSource ??= source;
+      for (const raw of names.split(/[,，]/).map(s => s.trim()).filter(Boolean)) {
+        const known = lookupDecoration(raw);
+        if (known) {
+          if (!decorations.some(d => d.name === known.name)) decorations.push(known);
+          continue;
+        }
+        if (raw === '<(' || raw === '>(') {
+          if (vs.hairpin && !hairpinEnd) {
+            this.report('warning', 'open-hairpin', 'The previous hairpin was never closed', vs.hairpin.source);
+            vs.hairpin = undefined;
+          }
+          hairpinStart = raw === '<(' ? 'crescendo' : 'diminuendo';
+          continue;
+        }
+        if (raw === '<)' || raw === '>)') {
+          if (vs.hairpin?.type === (raw === '<)' ? 'crescendo' : 'diminuendo')) hairpinEnd = true;
+          else this.report('error', 'unmatched-hairpin', `"${raw}" has no matching "${raw[0]}("`, source);
+          continue;
+        }
+        const mark = lookupNavigation(raw);
+        if (mark) {
+          navigate(mark, source);
+          continue;
+        }
+        const guess = suggestDecoration(raw);
+        this.report('error', 'unknown-decoration',
+          `Unknown marking "${raw}"${guess ? `; did you mean "${guess}"?` : '; for free text use "..."'}`, source);
+      }
+    };
+
+    const navigate = (mark: NavigationMark, source: SourceRange) => {
+      if (START_MARKS.has(mark)) {
+        const m = ensureMeasure();
+        if (hasEvents(m)) this.report('error', 'misplaced-mark', `"${mark}" must be at the beginning of a bar`, source);
+        else if (!m.startMarks.includes(mark)) m.startMarks.push(mark);
+        return;
+      }
+      const target = measure && hasEvents(measure) ? measure : previous;
+      if (target) {
+        if (!target.endMarks.includes(mark)) target.endMarks.push(mark);
+      } else this.report('error', 'misplaced-mark', `"${mark}" must come at the end of a bar`, source);
+    };
+
+    const closeBar = (end: EndBarline, start: StartBarline | undefined, length: number) => {
+      endBeam();
+      endTuplet();
+      attachGraceAfter();
+      const isEmpty = !measure || !hasEvents(measure);
+      if (isEmpty && !previous && vs.openBar && !measure) {
+        // The previous line stopped without a barline and this line opens with one.
+        this.finishBar(vs, end !== '|' || start === '|:');
+        const lastMeasure = this.blocks.findLast((b): b is MusicLine => b.kind === 'music' && b.voice === this.voice)?.measures.at(-1);
+        if (lastMeasure) lastMeasure.endBarline = end;
+        if (start) ensureMeasure(start);
+      } else if (isEmpty) {
+        const wanted: StartBarline = start ?? (end === '||' ? '||' : '|');
+        if (end === ':|' || end === '|]') {
+          this.report('error', 'empty-bar', `"${end}" has no bar to close`, at(length));
+        } else if (measure) {
+          if (!measure.startBarline || wanted !== '|') measure.startBarline = wanted;
+        } else ensureMeasure(wanted);
+      } else {
+        measure!.endBarline = end;
+        measure!.source.end = lineStart + i + length;
+        this.finishBar(vs, end !== '|' || start === '|:');
+        previous = measure;
+        measure = undefined;
+        if (start) vs.nextStart = start;
+      }
+    };
+
+    while (i < line.length) {
+      const ch = line[i]!;
+      const rest = line.slice(i);
+      let m: RegExpMatchArray | null;
+
+      if (/\s/.test(ch)) {
+        endBeam();
+        i++;
+      } else if ((m = rest.match(BARLINE))) {
+        const bar = m[0];
+        if (bar === '|:') closeBar('|', '|:', bar.length);
+        else if (bar === ':||:' || bar === ':|:' || bar === '::') closeBar(':|', '|:', bar.length);
+        else closeBar(bar === ':||' ? ':|' : (bar as EndBarline), undefined, bar.length);
+        i += bar.length;
+      } else if (ch === '-') {
+        attachGraceAfter();
+        endBeam();
+        const duration = tuplet ? tuplet.ratio : frac(1);
+        place({ kind: 'extension', id: `n${this.nextId++}`, source: at(1), duration, decorations: [], annotations: [] });
+        i++;
+      } else if ((m = rest.match(NOTE))) {
+        const source = at(m[0].length);
+        const pitch = toPitch(m[1], m[2]!, m[3]!);
+        const isRest = pitch.degree === 0;
+        if (isRest && (m[1] || m[3] || m[5])) {
+          this.report('warning', 'bad-rest', 'A rest cannot have an accidental, octave mark or tie', source);
+        }
+        placeNote(isRest ? [] : [pitch], m[4]!, !isRest && m[5] === '~', source);
+        i += m[0].length;
+      } else if ((m = rest.match(CHORD))) {
+        const pitches = readPitches(m[1]!);
+        if (pitches.length === 1) {
+          this.report('warning', 'single-chord', `A chord needs two or more notes; for an ending write "[${pitches[0]!.degree}."`, at(m[0].length));
+        }
+        pitches.sort((a, b) => semitones(b) - semitones(a));
+        placeNote(pitches, m[5]!, m[6] === '~', at(m[0].length));
+        i += m[0].length;
+      } else if ((m = rest.match(VOLTA))) {
+        volta = { label: m[1]!, source: at(m[0].length) };
+        if (measure) ensureMeasure();
+        i += m[0].length;
+      } else if ((m = rest.match(/^\[([A-Za-z]):([^\]]*)\]/))) {
+        const source = at(m[0].length);
+        if (/[KMQ]/.test(m[1]!)) {
+          const change = this.change(m[1]!, m[2]!, source);
+          if (change) applyChange(change, ensureMeasure());
+        } else {
+          this.report('error', 'bad-inline-field', m[1] === 'V'
+            ? '[V:...] must be at the start of a line'
+            : `Only K, M and Q can be changed inline, not "${m[1]}"`, source);
+        }
+        i += m[0].length;
+      } else if ((m = rest.match(TUPLET))) {
+        const source = at(m[0].length);
+        if (tuplet) this.report('error', 'nested-tuplet', 'Tuplets cannot be nested', source);
+        else {
+          const p = +m[1]!;
+          tuplet = { number: p, ratio: frac(+(m[2] || TUPLET_NORMAL[p]!), p), left: +(m[3] || p), source };
+        }
+        i += m[0].length;
+      } else if (ch === '(') {
+        vs.slurs.push({ tier: 0, source: at(1) });
+        i++;
+      } else if (ch === ')') {
+        const slur = vs.slurs.pop();
+        if (!slur) this.report('error', 'unmatched-slur', '")" has no matching "("', at(1));
+        else if (!slur.start || slur.start === slur.end) {
+          this.report('warning', 'short-slur', 'A slur needs at least two notes', { start: slur.source.start, end: lineStart + i + 1 });
+        } else {
+          this.slurs.push({ start: slur.start.id, end: slur.end!.id, tier: slur.tier });
+          const parent = vs.slurs.at(-1);
+          if (parent) parent.tier = Math.max(parent.tier, slur.tier + 1);
+        }
+        i++;
+      } else if ((m = rest.match(/^\{(\/?)([^}]*)\}/))) {
+        const notes = GRACE.test(m[2]!) ? readGrace(m[2]!) : [];
+        if (notes.length) grace = { group: { notes, slashed: m[1] === '/' }, source: at(m[0].length) };
+        else this.report('error', 'bad-grace', 'Grace notes hold only pitches, e.g. {56}; for markings use !name!', at(m[0].length));
+        i += m[0].length;
+      } else if ((m = rest.match(/^!([^!]*)!/))) {
+        decorate(m[1]!, at(m[0].length));
+        i += m[0].length;
+      } else if ((m = rest.match(/^"([_^]?)([^"]*)"/))) {
+        decorationSource ??= at(m[0].length);
+        annotations.push({ text: m[2]!, placement: m[1] === '_' ? 'below' : 'above' });
+        i += m[0].length;
+      } else if (this.shorthands.has(ch)) {
+        decorate(this.shorthands.get(ch)!, at(1));
+        i++;
+      } else {
+        const length = String.fromCodePoint(rest.codePointAt(0)!).length;
+        const hint = '{["!'.includes(ch) ? ` (is a closing ${{ '{': '}', '[': ']' }[ch] ?? ch} missing?)`
+          : ch === '_' ? '; shorten notes with "/"' : '';
+        this.report('error', 'unexpected-character', `Unexpected "${rest.slice(0, length)}"${hint}`, at(length));
+        i += length;
+      }
+    }
+
+    endBeam();
+    endTuplet();
+    attachGraceAfter();
+    if (decorations.length || annotations.length || hairpinStart || hairpinEnd) {
+      this.report('warning', 'stray-marking', 'This marking has no note after it on the line', decorationSource!);
+    }
+    if (volta) this.report('warning', 'misplaced-ending', 'This ending has no bar after it on the line', volta.source);
+
+    // A trailing barline can leave an empty bar behind; its opening sign belongs to the next line.
+    const last = measures.at(-1);
+    if (last && last.items.length === 0 && last.startMarks.length === 0 && last.volta === undefined) {
+      measures.pop();
+      vs.number--;
+      if (last.startBarline && last.startBarline !== '|') vs.nextStart = last.startBarline;
+    }
+    if (measures.length) {
+      const block: MusicLine = {
+        kind: 'music', voice: this.voice, measures, verses: 0, source: { start: lineStart, end: lineStart + line.length }
+      };
+      this.blocks.push(block);
+      this.lastLine = block;
+    }
+  }
+
+  private finishBar(vs: VoiceState, split: boolean) {
+    if (!vs.openBar) return;
+    vs.openBar.mayBeShort ||= split;
+    vs.bars.push(vs.openBar);
+    vs.openBar = undefined;
+    vs.afterSplit = split;
+  }
+
+  // ---- Lyrics ----
+
+  private lyrics(text: string, source: SourceRange) {
+    const line = this.lastLine;
+    if (!line) return this.report('error', 'stray-lyrics', 'Lyrics (w:) must follow a line of music', source);
+    const verse = line.verses++;
+    const slots = line.measures.flatMap((m, bar) =>
+      m.items.filter((x): x is Note => x.kind === 'note' && x.pitches.length > 0).map(note => ({ note, bar })));
+    let slot = 0;
+    let bar = 0;
+    let extra = 0;
+    for (const token of tokenizeLyrics(text.replace(/^\s*\|/, ''))) {
+      if (token.kind === 'bar') {
+        bar++;
+        const target = slots.findIndex(s => s.bar >= bar);
+        const next = target === -1 ? slots.length : target;
+        if (slot > next) this.report('warning', 'lyrics-overflow', `Verse ${verse + 1} has too many syllables in bar ${bar} of this line`, source);
+        slot = next;
+      } else if (slot >= slots.length) {
+        if (token.kind === 'syllable') extra++;
+      } else {
+        if (token.kind === 'syllable') {
+          slots[slot]!.note.lyrics[verse] = token.hyphen ? { text: token.text, hyphen: true } : { text: token.text };
+        }
+        slot++;
+      }
+    }
+    if (extra) this.report('warning', 'lyrics-overflow', `Verse ${verse + 1} has ${extra} more syllable(s) than notes`, source);
+  }
+
+  // ---- End of score ----
+
+  private finish() {
+    for (const c of this.pendingChanges) this.report('warning', 'stray-change', 'This change has no music after it', c.source);
+    for (const vs of this.states.values()) {
+      this.finishBar(vs, true);
+      for (const s of vs.slurs) this.report('warning', 'open-slur', 'This slur is never closed', s.source);
+      if (vs.hairpin) this.report('warning', 'open-hairpin', 'This hairpin is never closed', vs.hairpin.source);
+      if (vs.tie) {
+        vs.tie.note.tie = false;
+        this.report('warning', 'bad-tie', 'This tie leads nowhere', vs.tie.source);
+      }
+      this.checkBars(vs.bars);
+    }
+  }
+
+  private checkBars(bars: Bar[]) {
+    bars.forEach((bar, i) => {
+      if (!bar.meter || bar.meter === 'free') return;
+      const expected = frac(bar.meter.numerator * 4, bar.meter.denominator);
+      const difference = compare(bar.duration, expected);
+      const mayBeShort = bar.mayBeShort || i === 0 || i === bars.length - 1;
+      if (difference === 0 || (difference < 0 && mayBeShort)) return;
+      const show = (f: Fraction) => String(+toNumber(f).toFixed(3));
+      this.report('warning', difference > 0 ? 'bar-too-long' : 'bar-too-short',
+        `This bar lasts ${show(bar.duration)} quarter notes, but ${bar.meter.numerator}/${bar.meter.denominator} needs ${show(expected)}`, bar.source);
+    });
+  }
+}
+
+// ---- Pitches ----
+
+function toPitch(accidental: string | undefined, degree: string, marks: string): Pitch {
+  let octave = 0;
+  for (const c of marks) octave += c === "'" ? 1 : -1;
+  const pitch: Pitch = { degree: +degree, octave };
+  if (accidental) pitch.accidental = accidental as Accidental;
+  return pitch;
+}
+
+const readPitches = (text: string): Pitch[] => [...text.matchAll(PITCH_G)].map(m => toPitch(m[1], m[2]!, m[3]!));
+
+const readGrace = (text: string) =>
+  [...text.matchAll(new RegExp(`${PITCH}(/*)`, 'g'))].map(m => ({
+    ...toPitch(m[1], m[2]!, m[3]!),
+    underlines: m[4]!.length || 2
+  }));
+
+const SEMITONES = [0, 0, 2, 4, 5, 7, 9, 11];
+const SHIFT: Record<Accidental, number> = { '#': 1, b: -1, '=': 0, '##': 2, bb: -2 };
+
+function semitones(p: Pitch): number {
+  return p.octave * 12 + SEMITONES[p.degree]! + (p.accidental ? SHIFT[p.accidental] : 0);
+}

@@ -1,0 +1,29 @@
+@title: 茉莉花
+@subtitle: Jasmine Flower (江苏民歌 · 二胡独奏)
+@composer: 江苏民歌
+@arranger: MusoJianpu 简谱编配
+@key: 1=G
+@strings: 5-2
+@time: 4/4
+@tempo: 84
+@expression: 柔美抒情地 Moderato
+
+S: 第一段 (Theme)
+| 3{pull,一,out,mp} 3_5_ (6_1'_) (1'_6_) | 5{pull,三,out} (5_6_) 5{push,三,vib} - |
+L: 好 一 朵 美 丽 的 _ 茉 莉 _ 花，
+| 3{pull,一,out} 3_5_ (6_1'_) (1'_6_) | 5{pull,三,out} (5_6_) 5{push,三,vib} - |
+L: 好 一 朵 美 丽 的 _ 茉 莉 _ 花，
+| 5{pull,三,out,mf} 5{push,三} 5{pull,三} (3_5_) | 6{push,四,vib} 6{pull,四} 5{push,三,dim} - |
+L: 芬 芳 美 丽 _ 满 枝 桠，
+| 3{pull,一,out} (2_3_) 5{push,三} (3_2_) | 1{pull,三,in,vib} (1_2_) 1{push,三} - |
+L: 又 香 _ 又 白 _ 人 人 _ 夸。
+
+S: 第二段 (Refrain)
+| 3{pull,一,out,mp} 2{push,0} 1{pull,三,in} 3{push,一,out} | (2_3_) (5_6_) 5{pull,三,vib} - |
+L: 让 我 来 将 你 _ 摘 _ 下，
+| 2{push,0,out} (3_5_) (2_3_) (1_6,_) | 5,{pull,0,in,vib} - - - |
+L: 送 给 _ 别 _ 人 _ 家，
+| 1{push,三,in,mp} (6,_1_) 2{pull,0,out} (3_5_) | (3_2_) (1_6,_) 5,{push,0,in,vib,fermata} - |]
+L: 茉 莉 _ 花 呀 _ 茉 _ 莉 _ 花。
+
+T: 演奏提示：采用G调（5-2弦）定弦，音域从内空弦低音5到外弦高音1，运弓柔和连贯，展现江南民歌清丽婉转的韵味。

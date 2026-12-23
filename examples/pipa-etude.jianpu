@@ -1,0 +1,14 @@
+T:琵琶技巧练习曲 (示例)
+T:Pipa Technique Etude · 弹挑、扫拂、轮指与和弦
+C:MusoJianpu 示范谱
+I:instrument pipa
+I:strings A-d-e-a
+K:D
+M:2/4
+Q:"清新明快地 Allegretto" 100
+
+P:示范段落 (弹挑、扫拂和弦、轮指与嵌套连线)
+|: !f,sao![151'] (!s1,tan!5/ !tiao!6/) | ((!tan!1'/ !tiao!2'/) (!tan!1'/ !tiao!6/)) | !mf,fen![5,5] (!s2,tan!3/ !tiao!5/) | !vib,lun!6 - |
+| !s1,sao![135] !fu![256] | (!tan!5/ !tiao!3/ !tan!2/ !tiao!1/) | [1. !banlun!2 (!tan!3/ !tiao!5/) :| [2. !fermata,sao![1,5,1] - |]
+
+N:示范说明：本曲为原创琵琶记谱示例（非古曲原谱），采用标准定弦 A-d-e-a，演示和弦扫拂、弹挑、半轮/轮指与嵌套连音线。

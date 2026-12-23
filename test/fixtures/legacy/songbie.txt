@@ -1,0 +1,23 @@
+@title: 送别
+@subtitle: Farewell (长亭外，古道边)
+@composer: John P. Ordway · 词：李叔同
+@arranger: MusoJianpu 简谱编配
+@key: 1=G
+@strings: 5-2
+@time: 4/4
+@tempo: 76
+@expression: 深情如歌地 Andante
+
+S: 第一乐段 (Verse 1)
+| 5{pull,三,out,mp} (3_5_) 1'{push,三,vib} - | 6{pull,一} 1'{push,三} 5{pull,三,vib} - | 5{push,三} (1_2_) 3{pull,一} (2_1_) | 2{push,0,vib} - - - |
+L: 长 亭 _ 外， 古 道 边， 芳 草 _ 碧 连 _ 天。
+| 5{pull,三,out} (3_5_) 1'.{push,三,vib} 7_{二} | 6{pull,一} 1'{push,三} 5{pull,三,vib} - | 5{push,三} (2_3_) 4.{pull,二,out} 7,_{二,in} | 1{push,三,vib} - - - |
+L: 晚 风 _ 拂 柳 笛 声 残， 夕 阳 _ 山 外 山。
+
+S: 第二乐段 (Verse 2)
+| 6{pull,一,mf} 1'{push,三} 1'{pull,三,vib} - | 7{push,二} (6_7_) 1'{pull,三,vib} - | 6{push,一} (1'_6_) 5{pull,三} (3_1_) | 2{push,0,vib} - - - |
+L: 天 之 涯， 地 之 _ 角， 知 交 _ 半 零 _ 落。
+| 5{pull,三,mp} (3_5_) 1'.{push,三,vib} 7_{二} | 6{pull,一} 1'{push,三} 5{pull,三,vib} - | 5{push,三,dim} (2_3_) 4.{pull,二,rit} 7,_{二,in} | 1{push,三,vib,fermata} - - - |]
+L: 一 壶 _ 浊 酒 尽 余 欢， 今 宵 _ 别 梦 寒。
+
+T: 演奏提示：G调（5-2弦）经典二胡抒情曲；注意附点节奏平稳，长音结合滚揉展现绵长深情。

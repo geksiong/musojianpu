@@ -1,0 +1,16 @@
+@title: 笛子技巧练习曲 (示例)
+@subtitle: Dizi Technique Etude · 叠音、打音、历音与花舌
+@composer: MusoJianpu 示范谱
+@instrument: dizi
+@key: 1=C
+@flute: 曲笛 C调
+@fingering: 筒音作5
+@time: 4/4
+@tempo: 72
+@expression: 宁静优美地 Andante cantabile
+
+S: 示范段落 (曲笛叠音、打音、历音、吐音与花舌)
+| (5{die,mp} 6/ 5/) (3{da} 2/) 1{vib,zeng} 2{breath} | ((3/{li} 5/) (6/ 1'/)) 6{qizhen,mf} - |
+| (5/{tu} 6/{dtu} 5/{tu} 3/{da}) (2/{die} 3/) 5{huashe,f} - | (6/{lidown} 5/ 3/{bo} 2/) 1{qizhen,fermata} - - |]
+
+T: 示范说明：本曲为原创笛子记谱示例（非古曲原谱）；C 调曲笛筒音作 5 即为 1=C，演示叠音（又）、打音（丁）、历音、单双吐、波音与花舌（※）。

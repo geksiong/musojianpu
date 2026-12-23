@@ -1,0 +1,145 @@
+# MusoJianpu syntax
+
+A text format for jianpu (简谱). It follows the structure of [ABC notation](https://abcnotation.com/wiki/abc:standard:v2.1), with scale degrees `1`-`7` in place of letter names. It is not valid ABC; see [Differences from ABC](#differences-from-abc).
+
+```jianpu
+T:茉莉花
+T:Jasmine Flower
+C:江苏民歌
+I:instrument erhu
+I:strings 5-2
+K:G
+M:4/4
+Q:"柔美抒情地" 84
+
+P:第一段
+| !mp,out,1!v3 3/5/ (6/1'/) (1'/6/) | !out,3!v5 (5/6/) !3,vib!u5 - |
+w: 好 一 朵 美 丽 的 _ 茉 莉 _ 花，
+| !mf,out,3!v5 !3!u5 !3!v5 (3/5/) | !4,vib!u6 !4!v6 !3,dim!u5 - |]
+w: 芬 芳 美 丽 _ 满 枝 桠，
+```
+
+## Notes
+
+| Write | Meaning |
+|---|---|
+| `1` to `7` | Quarter note on that degree |
+| `0` | Quarter rest |
+| `5'` `5''` / `5,` `5,,` | One or two octaves up / down |
+| `#4` `b7` `=4` | Sharp, flat, natural (`##` and `bb` for doubles) |
+| `5/` `5//` | Eighth, sixteenth: each `/` halves the length and adds an underline |
+| `5.` `5/.` | Dotted |
+| `5 - -` | Each `-` extends the note by a quarter |
+| `5~ \| 5` | Tie to the same pitch |
+| `[135]` | Chord; length marks go after it, as in `[135]/` |
+
+The order is always accidental, degree, octave, length, tie: `#4'/.~`.
+
+**Beams.** Notes shorter than a quarter share an underline when written without a space: `5/6/` is beamed and `5/ 6/` is not. Slur brackets, markings and grace notes don't break a beam.
+
+## Groups
+
+| Write | Meaning |
+|---|---|
+| `(1 2 3)` | Slur. Slurs can nest and can cross bars and lines |
+| `(3:1/2/3/` | Triplet: the next 3 notes in the time of 2 |
+| `(p:q:r:` | General form: p in the time of q, for the next r notes, e.g. `(3:2:2:1 2/` |
+| `{56}1` | Grace notes before 1, drawn as sixteenths. `{5/6/}` makes them eighths |
+| `{/5}1` | Slashed grace note |
+| `1{2} \|` | Grace notes with no note after them in the bar, or before a `-`, follow the previous note |
+
+Without q, tuplets of 2 or 4 take the time of 3; 3 takes 2; 5, 6 and 7 take 4; 8 takes 6; 9 takes 8.
+
+## Bars
+
+| Write | Meaning |
+|---|---|
+| `\|` `\|\|` `\|]` | Bar line, double bar, final bar |
+| `\|:` `:\|` `::` | Repeat start, repeat end, both |
+| `[1.` `[2.` `[1,2.` | Endings, at the start of a bar |
+
+```jianpu
+M:2/4
+|: 1 2 | (3:3/4/5/ 6 | [1. 5 - :| [2. 1 - |]
+```
+
+Bars are checked against the meter. The first and last bars, and bars split by repeats, double bars or endings, may be short. A bar may continue on the next line if the line doesn't end in a bar line.
+
+## Markings
+
+Markings go before the note: `!name!`, or several at once with `!mp,out,1!`. Chinese names work too: `!拉,外,一!`.
+
+| Kind | Names |
+|---|---|
+| Bowing | `pull` `push` `trem` `stacc` `spicc` `retake` `pizz` |
+| Finger, string | `0`-`4`; `in` `out` `s1`-`s4` |
+| Position | `pos1`-`pos5` `upper` `middle` `lower` `shift` `shiftup` `shiftdown` |
+| Ornament | `su` `sd` `sr` `vib` `pvib` `tr` `da` `fermata` `accent` `harm` `aharm` |
+| Pipa, guzheng | `tan` `tiao` `gun` `lun` `banlun` `sao` `fu` `fen` `zhi` `jiao` `sha` `dai` `tuixian` `laxian` `tuo` `pi` `mo` `gou` `ti` `cuo` `xiaocuo` `yao` `gua` `guadown` `huazhi` `arp` `an` `dian` |
+| Dizi, xiao | `breath` `circ` `tu` `ktu` `dtu` `ttu` `huashe` `qizhen` `die` `zeng` `li` `lidown` `duo` `feizhi` `bo` |
+| Dynamics, tempo | `ppp` to `fff` `sfz` `cresc` `dim` `rit` `accel` `atempo` |
+| Hairpins | `!<(!` … `!<)!` and `!>(!` … `!>)!`, before the first and last notes |
+| Navigation | `segno` `coda` at the start of a bar; `tocoda` `fine` `D.C.` `D.S.` `D.C. al fine` `D.S. al coda` `segue` `attacca` etc. at the end |
+
+`src/decorations.ts` lists every alias. Unknown names are errors. For free text, use `"text"` above the note or `"_text"` below it.
+
+**Shorthands.** `v` pull, `u` push, `T` trill, `H` fermata, `S` segno, `O` coda. `U:` defines your own, using any letter except `b`:
+
+```jianpu
+U:m = !out,vib!
+M:4/4
+| v1 u2 mv3 T5 | !<(!1 2 3 !<)!5 | "轻"6 - H5 - |]
+```
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `T:` | Title; further `T:` lines are subtitles |
+| `C:` `Z:` | Composer (repeatable); arranger |
+| `K:` | Key, the pitch of 1: `K:G`, `K:Bb`, `K:1=G` |
+| `M:` | Meter: `M:4/4`, or `M:none` for free rhythm |
+| `Q:` | Tempo: `Q:84`, `Q:1/8=120`, `Q:"Andante" 72` |
+| `I:` | Settings: `I:instrument erhu`, `I:strings 5-2` |
+| `U:` | Shorthand |
+| `V:` | Voice: following lines belong to it |
+| `P:` `N:` | Section heading; note printed as text |
+| `w:` | Lyrics for the line above |
+| `X:` | Accepted and ignored |
+| `%` | Comment to the end of the line; write `\%` for a percent sign in a field |
+
+`K:`, `M:` and `Q:` can change mid-piece, on their own line or inline: `1 2 [K:D] 3 4`.
+
+## Lyrics
+
+Each Chinese character or kana is one syllable. Other words split at spaces and hyphens. Rests, extensions and grace notes take no syllable. Repeated `w:` lines are verses.
+
+`_` or `*` skips a note, `|` jumps to the next bar, and `~` puts two words under one note.
+
+```jianpu
+M:4/4
+| 1 1 5 5 | 6 6 5 - |
+w: Twin-kle twin-kle | lit-tle star
+w: 一闪一闪亮晶晶
+```
+
+## Voices
+
+```jianpu
+V:1 name="二胡"
+V:2 name="扬琴"
+M:2/4
+[V:1] 1 2 | 3 - |
+[V:2] [135] 0 | [135] - |
+```
+
+## Differences from ABC
+
+| Topic | Here | Why |
+|---|---|---|
+| Lengths | `/`, `.` and `-`; no numbers, no `L:` | `12` has to mean two notes |
+| Ties | `~` | `-` extends a note |
+| Tuplets | `(3:` with a colon | `(3` is a slur starting on 3 |
+| Endings | `[1.` with a dot | `\|1` and `[1` look like notes |
+| Accidentals | `#` `b` `=` | As printed in jianpu |
+| Markings | `!a,b!` | `!a!!b!` gets long for fingering |

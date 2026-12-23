@@ -1,0 +1,13 @@
+T:古筝技巧练习曲 (示例)
+T:Guzheng Technique Etude · 大撮、琶音、刮奏与摇指
+C:MusoJianpu 示范谱
+I:instrument guzheng
+K:D
+M:4/4
+Q:"悠然恬静地 Andante espressivo" 68
+
+P:示范段落 (撮弦、琶音、刮奏与摇指)
+| !mp,cuo![5,5] (!mo!6/ !tuo!5/) !arp![33'] !mo,an!2 | ((!gou!1/ !mo!2/) (!tuo!3/ !tuo!5/)) !mf,yao!6 - |
+| !arp,gua![1351'] !vib,mo!6 !cuo![55'] (!mo!3/ !tuo!2/) | !dim,arp,guadown![1,5,1] !fermata,tuo!1 - - |]
+
+N:示范说明：本曲为原创古筝记谱示例（非古曲原谱），采用 D 调五声音阶定弦，演示大撮、托抹勾、琶音、上下刮奏与摇指。

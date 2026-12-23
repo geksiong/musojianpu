@@ -1,0 +1,17 @@
+@title: 欢乐颂
+@subtitle: Ode to Joy (二胡G调练习曲)
+@composer: L. van Beethoven
+@arranger: MusoJianpu 简谱编配
+@key: 1=G
+@strings: 5-2
+@time: 4/4
+@tempo: 104
+@expression: 庄严明朗地 Allegro moderato
+
+S: 主旋律 (Main Theme)
+| 3{pull,一,out,mf} 3{push,一} 4{pull,二} 5{push,三} | 5{pull,三} 4{push,二} 3{pull,一} 2{push,0} | 1{pull,三,in} 1{push,三} 2{pull,0,out} 3{push,一} | 3.{pull,一,vib} 2_{0} 2{push,0} - |
+| 3{pull,一,out} 3{push,一} 4{pull,二} 5{push,三} | 5{pull,三} 4{push,二} 3{pull,一} 2{push,0} | 1{pull,三,in} 1{push,三} 2{pull,0,out} 3{push,一} | 2.{pull,0,vib} 1_{三,in} 1{push,三} - |
+| 2{pull,0,out,mp} 2{push,0} 3{pull,一} 1{push,三,in} | 2{pull,0,out} (3_4_) 3{push,一} 1{pull,三,in} | 2{push,0,out} (3_4_) 3{pull,一} 2{push,0} | 1{pull,三,in} 2{push,0,out} 5,{pull,0,in,vib} - |
+| 3{pull,一,out,f} 3{push,一} 4{pull,二} 5{push,三} | 5{pull,三} 4{push,二} 3{pull,一} 2{push,0} | 1{pull,三,in} 1{push,三} 2{pull,0,out} 3{push,一} | 2.{pull,0,vib} 1_{三,in} 1{push,三,fermata} - |]
+
+T: 演奏提示：G调（5-2弦）换弦与分弓练习；注意3与4（半音）的指距紧密靠拢。

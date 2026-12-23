@@ -1,0 +1,16 @@
+@title: 洞箫技巧练习曲 (示例)
+@subtitle: Xiao Technique Etude · 气震音、叠音、赠音与气口
+@composer: MusoJianpu 示范谱
+@instrument: xiao
+@key: 1=G
+@flute: G调洞箫
+@fingering: 筒音作5
+@time: 4/4
+@tempo: 60
+@expression: 婉转深沉地 Lento espressivo
+
+S: 示范段落 (洞箫气震音、叠音、打音、赠音与滑音)
+| 5,{qizhen,p} - (1{die} 2/{da} 3/) | (5{su,mp} 3/ 2/) 1{qizhen,zeng,breath} - |
+| ((6,{die} 1/) (2/ 3/)) (2{sd} 1/) 6,{qizhen,mp} - | (5,{da} 6,/ 1/{bo} 2/) 5,{qizhen,dim,fermata} - - |]
+
+T: 示范说明：本曲为原创洞箫记谱示例（非古曲原谱）；G 调洞箫筒音作 5 即为 1=G，演示气震音、叠音（又）、打音（丁）、赠音、波音与气口（V）。

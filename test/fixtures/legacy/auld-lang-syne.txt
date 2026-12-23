@@ -1,0 +1,15 @@
+@title: 友谊地久天长
+@subtitle: Auld Lang Syne (二胡独奏)
+@composer: 苏格兰民歌
+@arranger: MusoJianpu 简谱编配
+@key: 1=G
+@strings: 5-2
+@time: 4/4
+@tempo: 80
+@expression: 温暖深情地 Moderato
+
+S: 主题 (Theme)
+| 0 0 0 5,{pull,0,in,mp} | 1.{push,三,vib} 1_{三} 1{pull,三} 3{push,一,out} | 2.{pull,0,vib} 1_{三,in} 2{push,0,out} (3_2_) | 1.{pull,三,in} 1_{三} 3{push,一,out} 5{pull,三} | 6{push,四,vib} - - 6{pull,四} |
+| 5.{push,三,mf} 3_{一} 3{pull,一} 1{push,三,in} | 2.{pull,0,out,vib} 1_{三,in} 2{push,0,out} (3_2_) | 1.{pull,三,in} 6,_{一} 6,{push,一} 5,{pull,0} | 1{push,三,vib,fermata} - - 0 |]
+
+T: 演奏提示：弱起小节由内空弦轻柔入弓，附点四分音符与八分音符交替自然流畅。
