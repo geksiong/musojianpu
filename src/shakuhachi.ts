@@ -1,6 +1,7 @@
 /** Shakuhachi fingerings: reading tokens such as 甲ツメ,ユリ, working out what they sound, and drawing them. */
+import { fluteTonic, toMidi } from './jianzi.js';
 import { textWidth } from './svg.js';
-import type { Shakuhachi, ShakuhachiMark, ShakuhachiRegister, ShakuhachiTechnique } from './types.js';
+import type { Score, Shakuhachi, ShakuhachiMark, ShakuhachiRegister, ShakuhachiTechnique } from './types.js';
 
 export type School = 'kinko' | 'tozan';
 
@@ -101,6 +102,10 @@ export class ShakuhachiReader {
   private register: ShakuhachiRegister = 'otsu';
   private last?: number;
 
+  get now(): ShakuhachiRegister {
+    return this.register;
+  }
+
   constructor(private readonly school: School, private readonly ro: number) {}
 
   /** The sounding pitch, or undefined if no fingering has been given yet. */
@@ -117,7 +122,87 @@ export class ShakuhachiReader {
   }
 }
 
+/** Usual fingerings, by semitones above the lowest ロ within a register. The first two only go below 乙ロ. */
+const USUAL: Record<School, Record<ShakuhachiRegister, string[]>> = {
+  kinko: {
+    otsu: ['ロ大メ', 'ロメ', 'ロ', 'ツメ', 'ツ中メ', 'ツ', 'レメ', 'レ', 'ウ', 'チ', 'リメ', 'リ中メ', 'リ'],
+    kan: ['', 'ロメ', 'ロ', 'ツメ', 'ツ中メ', 'ツ', 'レメ', 'レ', 'チメ', 'チ', 'ヒメ', 'ヒ中メ', 'ヒ', '五ヒメ', '五ヒ', '三ハ', '四ハ'],
+    daikan: ['', '', '', '', '', 'ツ', 'レメ', 'レ', 'チメ', 'チ', 'ヒメ', 'ヒ中メ', 'ヒ']
+  },
+  tozan: {
+    otsu: ['ロ大メ', 'ロ半', 'ロ', 'ツ半', 'ツメ', 'ツ', 'レ半', 'レ', 'チ半', 'チ', 'ハ半', 'ハメ', 'ハ'],
+    kan: ['', 'ロ半', 'ロ', 'ツ半', 'ツメ', 'ツ', 'レ半', 'レ', 'チ半', 'チ', 'ハ半', 'ハメ', 'ハ', 'ピ半', 'ピ', 'タ', '四'],
+    daikan: ['', '', '', '', '', 'ツ', 'レ半', 'レ', 'チ半', 'チ', 'ハ半', 'ハメ', 'ハ']
+  }
+};
+
+/** The usual fingering for a pitch, given in semitones above the lowest ロ. */
+export function usualFingering(steps: number, school: School): Shakuhachi | undefined {
+  for (const [register, base] of [['otsu', 0], ['kan', 12], ['daikan', 24]] as const) {
+    const text = USUAL[school][register][steps - base + 2];
+    if (!text) continue;
+    const s = emptyShakuhachi(text);
+    readShakuhachiPart(text, s, school);
+    return { ...s, register };
+  }
+  return undefined;
+}
+
+/**
+ * Fingerings by note id for a score that shows nothing else: as written, or put into the other school's signs. Notes
+ * without one get the usual fingering for their pitch. `register` is only set where it changes.
+ */
+export function spellFingerings(score: Score, school: School): Map<string, Shakuhachi> {
+  const { settings, key: firstKey } = score.header;
+  const written = schoolOf(settings.school);
+  const ro = lowestRo(settings.flute);
+  const found = new Map<string, Shakuhachi>();
+  for (const { id } of score.voices) {
+    const reader = new ShakuhachiReader(written, ro);
+    let key = firstKey;
+    let register: ShakuhachiRegister | undefined;
+    for (const block of score.blocks) {
+      if (block.kind !== 'music' || block.voice !== id) continue;
+      for (const item of block.measures.flatMap(m => m.items)) {
+        if (item.kind === 'change') key = item.key ?? key;
+        if (item.kind !== 'note') continue;
+        const given = item.shakuhachi;
+        const blown = given && reader.read(given);
+        const pitch = item.pitches[0];
+        if (given?.name && written === school) {
+          const now = reader.now;
+          found.set(item.id, { ...given, register: given.register ?? (now === (register ?? 'otsu') ? undefined : now) });
+          register = now;
+          continue;
+        }
+        const midi = blown ?? (pitch && toMidi(pitch, fluteTonic(key)));
+        const usual = midi === undefined ? undefined : usualFingering(midi - ro, school);
+        if (!usual) {
+          if (given) found.set(item.id, given);
+          continue;
+        }
+        const changed = usual.register !== (register ?? 'otsu');
+        register = usual.register;
+        found.set(item.id, {
+          ...usual, text: [usual.text, given?.text].filter(Boolean).join(' = '), techniques: given?.techniques ?? [],
+          register: changed ? register : undefined
+        });
+      }
+    }
+  }
+  return found;
+}
+
 // ---- Drawing ----
+
+export const KANA_FONT = "'Noto Serif JP', 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'Yu Mincho', serif";
+/** 都山 writes a 半音 as the same sign, only smaller. */
+export const smallKana = 0.66;
+export const techniqueLabel = (name: ShakuhachiTechnique) => LABELS[name];
+
+/** What stands to the left of the kana. */
+export const sideMark = (s: Shakuhachi, school: School) =>
+  ({ half: '', meri: 'メ', chumeri: school === 'tozan' ? 'メ' : '中', daimeri: '大メ', kari: 'カ' })[s.mark ?? 'half'];
 
 const SIZE = 24;
 const SMALL = 10.5;
@@ -140,14 +225,13 @@ export function shakuhachiGlyphs(s: Shakuhachi, school: School): { texts: Finger
   let y = 0;
   if (s.name) {
     const kana = s.name.at(-1)!;
-    // 都山 writes a 半音 as the same sign, only smaller, and puts メ before the sign instead of after it.
-    const size = s.mark === 'half' ? SIZE * 0.66 : SIZE;
-    const mark = { half: '', meri: 'メ', chumeri: school === 'tozan' ? 'メ' : '中', daimeri: '大メ', kari: 'カ' }[s.mark ?? 'half'];
+    const size = s.mark === 'half' ? SIZE * smallKana : SIZE;
+    const mark = sideMark(s, school);
     const register = { otsu: '乙', kan: '甲', daikan: '大甲' }[s.register ?? 'otsu'];
-    const beside = s.name.slice(0, -1) + (school === 'kinko' ? mark : '');
+    const beside = s.name.slice(0, -1);
     texts.push({ text: kana, x: -size / 2, y: SIZE * 0.88, size });
     left = right = size / 2;
-    if (school === 'tozan' && mark) {
+    if (mark) {
       left += textWidth(mark, SMALL);
       texts.push({ text: mark, x: -left, y: SIZE * 0.88, size: SMALL });
     }

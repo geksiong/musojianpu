@@ -213,6 +213,13 @@ Romaji works too (`kan-tsu-meri`, `yuri`).
 
 `大メ` goes lowest and `カ` raises by a semitone. `I:flute` sets the length, and with it the pitch of everything: `1.8尺`, `二尺一寸`. Pitches follow published charts (Koga for Kinko, Neptune for Tozan); 大甲 fingerings vary from flute to flute.
 
+The `shakuhachi` view shows the kana alone, in columns read from the right. Notes without a fingering get the usual one for their pitch.
+
+- **Kinko** counts with dots: at the right on the beat, at the left between beats. A line through the kana halves its length, two lines quarter it.
+- **Tozan** draws a line at the right for every beat, doubled for quarter-beats, and rules off the bars.
+- With `M:none`, the line under a kana shows how long to hold it.
+- Lyrics are left out, and a slur is only drawn if it stays within a bar.
+
 ## Voices
 
 ```jianpu

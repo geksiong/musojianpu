@@ -247,6 +247,9 @@ export class JianziReader {
   }
 }
 
+export const toMidi = ({ degree, octave, accidental }: Pitch, one: number): number =>
+  one + DEGREES[degree - 1]! + 12 * octave + (({ '#': 1, '##': 2, b: -1, bb: -2 } as Record<string, number>)[accidental ?? ''] ?? 0);
+
 /** Middle 1 for a flute, between B♭3 and A4. */
 export const fluteTonic = (key: string) => (tonic(key) < 58 ? tonic(key) + 12 : tonic(key));
 

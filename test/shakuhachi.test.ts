@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { convertLegacy, parse, render, type Note, type Score } from '../src/index.js';
-import { lowestRo } from '../src/shakuhachi.js';
+import { lowestRo, spellFingerings, usualFingering } from '../src/shakuhachi.js';
 
 const notes = (s: Score): Note[] =>
   s.blocks.flatMap(b => (b.kind === 'music' ? b.measures.flatMap(m => m.items) : [])).filter((i): i is Note => i.kind === 'note');
@@ -93,5 +93,72 @@ describe('old shakuhachi scores', () => {
     const q = (m: string, h = '') => convertLegacy(`@instrument: shakuhachi\n${h}| ${m} |`).text.split('q: ')[1];
     expect(q('{甲ロ} {甲ツ} {ロ} {甲レ} {リ} {ツ}')).toBe('甲ロ ツ 乙ロ 甲レ リ ツ');
     expect(q('{リ} {ロ}', '@school: tozan\n')).toBe('ハ ロ');
+  });
+});
+
+describe('shakuhachi columns', () => {
+  const spelled = (s: Score, school: 'kinko' | 'tozan') => {
+    const all = spellFingerings(s, school);
+    return notes(s).map(n => all.get(n.id)).map(f => (f ? ({ otsu: '乙', kan: '甲', daikan: '大甲' }[f.register!] ?? '') + f.name + (f.mark ?? '') : '-')).join(' ');
+  };
+  it('has a usual fingering that sounds right for every pitch in range', () => {
+    for (const school of ['kinko', 'tozan'] as const) for (let steps = -2; steps <= 34; steps++) {
+      const { register, text } = usualFingering(steps, school)!;
+      const q = { otsu: '乙', kan: '甲', daikan: '大甲' }[register!] + text;
+      const [n] = notes(score(q, `I:school ${school}\n`));
+      const p = n!.pitches[0]!;
+      const midi = 60 + [0, 2, 4, 5, 7, 9, 11][p.degree - 1]! + 12 * p.octave + (p.accidental === '#' ? 1 : p.accidental === 'b' ? -1 : 0);
+      expect(midi - 62, `${school} ${q}`).toBe(steps);
+    }
+    expect(usualFingering(-3, 'kinko')).toBeUndefined();
+  });
+  it('puts one school into the signs of the other', () => {
+    expect(spelled(score('ロ ツメ ツ中メ リ 甲ロ ヒメ 五のヒ'), 'tozan')).toBe('ロ ツhalf ツmeri ハ 甲ロ ハhalf ピ');
+    expect(spelled(score('ロ ツ半 ツメ ハ 甲ロ ハ半 ピ', TOZAN), 'kinko')).toBe('ロ ツmeri ツchumeri リ 甲ロ ヒmeri 五ヒ');
+    expect(spelled(score('ウ 甲三のハ ツ'), 'kinko')).toBe('ウ 甲三ハ ツ');
+  });
+  it('finds fingerings for plain digits', () => {
+    expect(spelled(parse("I:instrument shakuhachi\nK:F\n6, 1 2 3 5 6 1' 0 1 3,,"), 'kinko')).toBe('ロ ツ レ チ リ 甲ロ ツ - 乙ツ -');
+  });
+
+  const beat = parse('T:曲\nI:instrument shakuhachi\nK:F\nM:4/4\nP:一\n| 6,/ 1/ 2 3 - | 0 2//3//2//1// 6, 1 |]\nq: ロ,ユリ ツ');
+  const column = (school: 'kinko' | 'tozan', s = beat) => render(s, { view: 'shakuhachi', school });
+  const count = (svg: string, pattern: RegExp) => svg.match(pattern)?.length ?? 0;
+  it('marks beats with dots for 琴古', () => {
+    const svg = column('kinko');
+    // Eight beats at the right, and the two off-beats that have a note at the left.
+    expect(count(svg, /r="1.9"/g)).toBe(10);
+    expect(svg).toContain('>古</text>');
+  });
+  it('marks beats with lines for 都山', () => {
+    const svg = column('tozan');
+    expect(count(svg, /r="1.9"/g)).toBe(0);
+    // One for each note or held beat, a second for the four sixteenths, and a stroke under the held チ.
+    expect(count(svg, /<line x1="([\d.]+)" y1="[\d.]+" x2="\1" [^>]*stroke-width="1"/g)).toBe(15);
+    expect(count(svg, /stroke-width="1.4"/g)).toBe(1);
+    expect(svg).toContain('>都</text>');
+  });
+  it('keeps every note clickable, and the words', () => {
+    for (const school of ['kinko', 'tozan'] as const) {
+      const svg = column(school);
+      expect([...svg.matchAll(/class="mj-event" data-id="(\w+)"/g)].map(m => m[1])).toEqual(notes(beat).map(n => n.id));
+      for (const word of ['曲', '一', 'ロ', 'ユ']) expect(svg).toContain(`>${word}</text>`);
+      expect(svg).not.toMatch(/NaN|undefined/);
+    }
+  });
+  it('stays inside the frame', () => {
+    const { text } = convertLegacy(readFileSync(new URL('fixtures/legacy/shakuhachi-honkyoku.txt', import.meta.url), 'utf8'));
+    const long = parse(text + ('\n' + text.split('\n').filter(l => /^(\||q:)/.test(l)).join('\n')).repeat(4));
+    for (const columnHeight of [200, 300, 520]) for (const school of ['kinko', 'tozan'] as const) {
+      const svg = render(long, { view: 'shakuhachi', school, columnHeight, width: 500 });
+      const frames = [...svg.matchAll(/<g class="mj-system"><rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/g)].map(m => [+m[1]!, +m[1]! + +m[2]!]);
+      for (const m of svg.matchAll(/class="mj-event"[^>]*><rect x="[\d.]+" y="([\d.]+)" width="72" height="([\d.]+)"/g)) {
+        const [top, bottom] = [+m[1]!, +m[1]! + +m[2]!];
+        expect(frames.some(([a, b]) => top >= a! && bottom <= b!), `${columnHeight} ${top}-${bottom}`).toBe(true);
+      }
+    }
+  });
+  it('shows jianpu for other instruments', () => {
+    expect(render(parse('K:F\n1'), { view: 'shakuhachi' })).toBe(render(parse('K:F\n1')));
   });
 });

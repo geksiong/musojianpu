@@ -3,13 +3,14 @@ import {
 } from './glyphs.js';
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import { toNumber } from './fraction.js';
-import { isShakuhachi, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
+import { isShakuhachi, KANA_FONT, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
+import { ShakuhachiView } from './shakuhachi-view.js';
 import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
   Change, Decoration, EndBarline, Extension, GraceGroup, Header, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
 } from './types.js';
 
-const KANA_FONT = "'Noto Serif JP', 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'Yu Mincho', serif";
+const SCHOOLS = { kinko: '琴古流', tozan: '都山流' };
 
 export interface RenderOptions {
   /** Page width in SVG units; the height follows from the content. Default 800. */
@@ -29,8 +30,10 @@ export interface RenderOptions {
    * `jianzi` shows the 减字 alone, in rows; `jianzi-vertical` in columns from right to left, as in old books. Both leave
    * out rhythm, dynamics and lyrics. Scores without 减字 are always drawn as jianpu.
    */
-  view?: 'jianpu' | 'jianzi' | 'jianzi-vertical';
-  /** Height of the columns in the `jianzi-vertical` view. Default 520. */
+  view?: 'jianpu' | 'jianzi' | 'jianzi-vertical' | 'shakuhachi';
+  /** Whose signs the `shakuhachi` view uses: `kinko` or `tozan`. Defaults to `I:school`; the other one is converted. */
+  school?: 'kinko' | 'tozan';
+  /** Height of the columns in the vertical views. Default 520. */
   columnHeight?: number;
   /** Guqin 减字 or shakuhachi fingerings under the notes. */
   showJianzi?: boolean;
@@ -127,7 +130,8 @@ class Renderer {
 
   run(): string {
     const { view = 'jianpu', showHeader = true } = this.options;
-    if (view !== 'jianpu' && hasJianzi(this.score)) this.jianziOnly(view === 'jianzi-vertical', showHeader);
+    if (view === 'shakuhachi' && isShakuhachi(this.score.header.settings.instrument)) this.shakuhachi(showHeader);
+    else if (view.startsWith('jianzi') && hasJianzi(this.score)) this.jianziOnly(view === 'jianzi-vertical', showHeader);
     else this.jianpu(showHeader);
     const height = Math.ceil(this.y + this.margin);
     const background = this.options.background
@@ -135,6 +139,16 @@ class Renderer {
     return el('svg', {
       xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
     }, this.fontFace() + background + this.out.join('\n'));
+  }
+
+  private shakuhachi(showHeader: boolean) {
+    const school = this.options.school ?? this.school;
+    const setup = [this.score.header.settings.flute, SCHOOLS[school]].filter(Boolean).join('　');
+    const { svg, height } = new ShakuhachiView(this.score, school, this.ink, this.accent)
+      .draw(this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader ? setup : undefined);
+    this.out.push(svg);
+    this.y += height;
+    for (const block of this.score.blocks) if (block.kind === 'text') this.paragraph(block.text, 12, false);
   }
 
   private jianziOnly(vertical: boolean, showHeader: boolean) {
@@ -263,7 +277,7 @@ class Renderer {
     const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴', shakuhachi: '尺八' };
     const instrument = s.instrument && (names[s.instrument.toLowerCase()] ?? s.instrument);
     const strings = s.strings && (/^\d-\d$/.test(s.strings) ? `${s.strings}弦` : s.strings);
-    const school = isShakuhachi(s.instrument) && s.school ? { kinko: '琴古流', tozan: '都山流' }[this.school] : undefined;
+    const school = isShakuhachi(s.instrument) && s.school ? SCHOOLS[this.school] : undefined;
     return [instrument, strings, s.flute, s.fingering, school].filter(Boolean).join(' · ');
   }
 
