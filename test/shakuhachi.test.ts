@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { convertLegacy, parse, render, type Note, type Score } from '../src/index.js';
-import { lowestRo, spellFingerings, usualFingering } from '../src/shakuhachi.js';
+import { lowestRo, respellShakuhachi, shakuhachiRegisters, spellFingerings, usualFingering } from '../src/shakuhachi.js';
 
 const notes = (s: Score): Note[] =>
   s.blocks.flatMap(b => (b.kind === 'music' ? b.measures.flatMap(m => m.items) : [])).filter((i): i is Note => i.kind === 'note');
@@ -93,6 +93,28 @@ describe('old shakuhachi scores', () => {
     const q = (m: string, h = '') => convertLegacy(`@instrument: shakuhachi\n${h}| ${m} |`).text.split('q: ')[1];
     expect(q('{甲ロ} {甲ツ} {ロ} {甲レ} {リ} {ツ}')).toBe('甲ロ ツ 乙ロ 甲レ リ ツ');
     expect(q('{リ} {ロ}', '@school: tozan\n')).toBe('ハ ロ');
+  });
+});
+
+describe('switching schools', () => {
+  const pitches = (s: Score) => notes(s).map(n => n.pitches);
+  const respell = (s: Score, school: 'kinko' | 'tozan') => {
+    const tokens = respellShakuhachi(s, school);
+    return notes(s).map(n => tokens.get(n.id)).join(' ');
+  };
+  it('rewrites the tokens so that they sound the same', () => {
+    const kinko = score('ロ,ユリ リ ヒ ロ 大甲ツ ヒ 乙ウ 甲チメ 五ヒ ユリ');
+    const q = respell(kinko, 'tozan');
+    expect(q).toBe('ロ,ユリ ハ 甲ハ ロ 大甲ツ 甲ハ 乙チ半 甲チ半 ピ ユリ');
+    const tozan = score(q, TOZAN);
+    expect(tozan.diagnostics).toEqual([]);
+    expect(pitches(tozan)).toEqual(pitches(kinko));
+    expect(pitches(score(respell(tozan, 'kinko')))).toEqual(pitches(kinko));
+    expect(respell(kinko, 'kinko')).toBe(kinko.blocks.flatMap(b => b.kind === 'music' ? b.measures : []).flatMap(m => m.items).map(i => i.kind === 'note' ? i.shakuhachi?.text : '').join(' '));
+  });
+  it('tells the register of every note', () => {
+    const s = score('ロ 甲ツ レ ユリ リ ツ');
+    expect([...shakuhachiRegisters(s).values()]).toEqual(['otsu', 'kan', 'kan', 'otsu', 'otsu']);
   });
 });
 

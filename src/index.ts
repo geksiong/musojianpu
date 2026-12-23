@@ -3,5 +3,6 @@ export { render, type RenderOptions } from './render.js';
 export { lookupDecoration } from './decorations.js';
 export { convertLegacy, type LegacyConversion, type LegacyProblem } from './legacy.js';
 export { spellJianzi } from './jianzi.js';
+export { respellShakuhachi, shakuhachiRegisters } from './shakuhachi.js';
 export type * from './types.js';
 export type { Fraction } from './fraction.js';

@@ -1,7 +1,7 @@
 /** Shakuhachi fingerings: reading tokens such as 甲ツメ,ユリ, working out what they sound, and drawing them. */
 import { fluteTonic, toMidi } from './jianzi.js';
 import { textWidth } from './svg.js';
-import type { Score, Shakuhachi, ShakuhachiMark, ShakuhachiRegister, ShakuhachiTechnique } from './types.js';
+import type { Note, Score, Shakuhachi, ShakuhachiMark, ShakuhachiRegister, ShakuhachiTechnique } from './types.js';
 
 export type School = 'kinko' | 'tozan';
 
@@ -189,6 +189,51 @@ export function spellFingerings(score: Score, school: School): Map<string, Shaku
         });
       }
     }
+  }
+  return found;
+}
+
+const SIGNS: Record<ShakuhachiRegister, string> = { otsu: '乙', kan: '甲', daikan: '大甲' };
+
+/** Fingered notes of one voice after another, each with the register it is in and its pitch. */
+function* blownNotes(score: Score): Generator<{ voice: string; note: Note; given: Shakuhachi; register: ShakuhachiRegister; steps?: number }> {
+  const ro = lowestRo(score.header.settings.flute);
+  for (const { id } of score.voices) {
+    const reader = new ShakuhachiReader(schoolOf(score.header.settings.school), ro);
+    for (const block of score.blocks) {
+      if (block.kind !== 'music' || block.voice !== id) continue;
+      for (const note of block.measures.flatMap(m => m.items)) {
+        if (note.kind !== 'note' || !note.shakuhachi) continue;
+        const midi = reader.read(note.shakuhachi);
+        yield { voice: id, note, given: note.shakuhachi, register: reader.now, steps: midi === undefined ? undefined : midi - ro };
+      }
+    }
+  }
+}
+
+/** The register each fingered note is in, by note id, whether it is written there or carried over. */
+export const shakuhachiRegisters = (score: Score): Map<string, ShakuhachiRegister> =>
+  new Map([...blownNotes(score)].filter(b => b.given.name).map(b => [b.note.id, b.register]));
+
+/** The tokens of all `q:` lines in the signs of a school, by note id. They sound the same. */
+export function respellShakuhachi(score: Score, school: School): Map<string, string> {
+  const written = schoolOf(score.header.settings.school);
+  const found = new Map<string, string>();
+  const registers = new Map<string, ShakuhachiRegister>();
+  for (const { voice, note, given, register, steps } of blownNotes(score)) {
+    const usual = given.name && steps !== undefined && written !== school ? usualFingering(steps, school) : undefined;
+    if (!usual) {
+      found.set(note.id, given.text);
+      registers.set(voice, register);
+      continue;
+    }
+    const carried = FINGERINGS[school][usual.name!]!.only ?? registers.get(voice) ?? 'otsu';
+    registers.set(voice, usual.register!);
+    const rest = given.text.split(/[,，]/).filter(part => {
+      const read = emptyShakuhachi(part);
+      return part && !(readShakuhachiPart(part, read, written) && read.name);
+    });
+    found.set(note.id, [(carried === usual.register ? '' : SIGNS[usual.register!]) + usual.text, ...rest].join(','));
   }
   return found;
 }
