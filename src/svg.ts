@@ -1,3 +1,5 @@
+import type { Pitch } from './types.js';
+
 /** Small helpers for building SVG markup. Coordinates are rounded to keep files compact. */
 
 type Attributes = Record<string, string | number | undefined>;
@@ -69,3 +71,16 @@ export function wrapText(value: string, size: number, width: number): string[] {
   if (current.trim()) lines.push(current.trimEnd());
   return lines;
 }
+
+/** Jianpu digits with their octave dots, for notes that have no sign of their own in a view made of signs. */
+export function plainDigits(pitches: Pitch[], centre: number, baseline: number, color: string): string {
+  return pitches.map((p, i) => {
+    const x = centre + (i - (pitches.length - 1) / 2) * DIGIT_WIDTH;
+    const sign = p.accidental && { '#': '♯', '##': '♯♯', b: '♭', bb: '♭♭', '=': '♮' }[p.accidental];
+    return text(x, baseline, String(p.degree), { size: 18, color, anchor: 'middle' }) +
+      (sign ? text(x - 5, baseline - 8, sign, { size: 10, color, anchor: 'end' }) : '') +
+      Array.from({ length: Math.abs(p.octave) }, (_, n) =>
+        dot(x, p.octave > 0 ? baseline - 17 - n * 4 : baseline + 5 + n * 4, 1.3, color)).join('');
+  }).join('');
+}
+export const DIGIT_WIDTH = 15;

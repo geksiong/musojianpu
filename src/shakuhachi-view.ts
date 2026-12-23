@@ -2,7 +2,7 @@
 import { Columns, verticalLength, verticalText, type Piece } from './columns.js';
 import { toNumber } from './fraction.js';
 import { KANA_FONT, sideMark, smallKana, spellFingerings, techniqueLabel, type School } from './shakuhachi.js';
-import { dot, el, escapeXml, line, text } from './svg.js';
+import { dot, el, escapeXml, line, plainDigits, text } from './svg.js';
 import type { Measure, NavigationMark, Note, Score, Shakuhachi } from './types.js';
 
 const COLUMN = 92;
@@ -148,7 +148,7 @@ export class ShakuhachiView {
         const rest = !note.pitches.length && !fingering;
         let svg = '';
         if (rest) svg += el('circle', { cx: x, cy: middle, r: 6.5, fill: 'none', stroke: this.ink, 'stroke-width': 1 });
-        else svg += fingering ? this.kana(fingering, x, y) : text(x, y + KANA * 0.88, String(note.pitches[0]!.degree), { size: 18, color: this.ink, anchor: 'middle' });
+        else svg += fingering ? this.kana(fingering, x, y) : plainDigits(note.pitches.slice(0, 1), x, y + KANA * 0.8, this.ink);
         if (free) {
           // Without a beat, the length of the line shows how long to hold.
           if (!rest && height > KANA + 22) svg += line(x, y + KANA + 4, x, y + height - 6, 1.1, this.ink);

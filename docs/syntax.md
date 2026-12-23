@@ -175,7 +175,7 @@ q: 散勾一 散挑三 名九勾三,绰 勾四 上七六
 - Between `泛起` and `泛止`, everything not marked `散` is a harmonic.
 - `I:strings` sets the tuning, lowest string first. Without it, the strings are tuned 正调 (C D F G A c d).
 
-The 减字-only views mark the end of a bar with 、 and the end of a line of music with 。, so with `M:none` you can use both to show phrases. Repeats and navigation signs become words such as 从「再作.
+Notes that have no 减字 appear in the 减字-only views as digits. These views mark the end of a bar with 、 and the end of a line of music with 。, so with `M:none` you can use both to show phrases. Repeats and navigation signs become words such as 从「再作.
 
 ## Shakuhachi fingerings
 

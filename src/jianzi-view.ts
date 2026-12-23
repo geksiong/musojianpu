@@ -1,6 +1,6 @@
-import { spellJianzi } from './jianzi.js';
+import { emptyJianzi, spellJianzi } from './jianzi.js';
 import { Columns, verticalLength, verticalText, type Piece } from './columns.js';
-import { el, escapeXml, text, textWidth } from './svg.js';
+import { DIGIT_WIDTH, el, escapeXml, plainDigits, text, textWidth } from './svg.js';
 import type { Jianzi, MusicLine, NavigationMark, Note, Score } from './types.js';
 
 export const JIANZI_SIZE = 38;
@@ -55,7 +55,7 @@ function coreInk(core: string): [above: number, below: number] {
 
 /** One 减字, or a few words between them. */
 type Cell =
-  | { kind: 'note'; note: Note; jianzi: Jianzi; mark?: '、' | '。'; endsBar: boolean }
+  | { kind: 'note'; note: Note; jianzi: Jianzi; plain: boolean; mark?: '、' | '。'; endsBar: boolean }
   | { kind: 'words'; words: string; belongsTo: 'next' | 'previous' };
 
 const NAVIGATION: Record<NavigationMark, string> = {
@@ -66,10 +66,15 @@ const NAVIGATION: Record<NavigationMark, string> = {
 const DIGITS = '零一二三四五六七八九';
 const chinese = (digits: string) => digits.replace(/\d/g, d => DIGITS[+d]!);
 
-/** Draws scores from their 减字 alone. */
+/** Notes with digits but nothing that says how to play them. 泛起 and 泛止 are about the notes around them. */
+const isPlain = ({ jianzi: j, pitches, placeholder }: Note) => pitches.length > 0 && !placeholder &&
+  (!j || (!j.sound && !j.stroke && !j.strings.length && j.actions.every(a => a.name === 'fanqi' || a.name === 'fanzhi')));
+
+/** Draws scores from their 减字, with digits only for notes that have none. */
 export class JianziView {
   /** A repeat sign has been opened, so the next one goes back there and not to the beginning. */
   private repeating = false;
+  private tied = false;
 
   constructor(private ink: string, private accent: string) {}
 
@@ -83,10 +88,15 @@ export class JianziView {
       }
       if (m.volta) words(chinese(m.volta).replace(/[,-]/g, '、') + '遍', 'next');
       m.startMarks.forEach(k => words(NAVIGATION[k], 'next'));
-      const notes = m.items.filter((n): n is Note & { jianzi: Jianzi } => n.kind === 'note' && n.jianzi !== undefined);
+      const notes = m.items.filter((n): n is Note => {
+        if (n.kind !== 'note') return false;
+        const held = this.tied;
+        this.tied = n.tie;
+        return n.jianzi !== undefined || (!held && isPlain(n));
+      });
       notes.forEach((note, n) => {
         const endsBar = n === notes.length - 1;
-        const cell: Cell = { kind: 'note', note, jianzi: note.jianzi, endsBar };
+        const cell: Cell = { kind: 'note', note, jianzi: note.jianzi ?? emptyJianzi(''), plain: isPlain(note), endsBar };
         // Bars stand in for phrases; a line of music ends a sentence.
         if (endsBar && m.endBarline) cell.mark = i === block.measures.length - 1 ? '。' : '、';
         cells.push(cell);
@@ -116,7 +126,8 @@ export class JianziView {
     const cells = this.cells(block).map(cell => {
       if (cell.kind === 'words') return { cell, width: textWidth(cell.words, WORDS) + 8, height: 0 };
       const { extent, height } = jianziGlyphs(cell.jianzi);
-      return { cell, width: extent[0] + extent[1] + (cell.mark ? PUNCTUATION + 10 : 8), height };
+      const digits = cell.plain ? cell.note.pitches.length * DIGIT_WIDTH : 0;
+      return { cell, width: digits + extent[0] + extent[1] + (cell.mark ? PUNCTUATION + 10 : 8), height };
     });
     if (!cells.length) return { svg: '', height: 0 };
 
@@ -157,10 +168,13 @@ export class JianziView {
         if (cell.kind === 'words') svg += text(x, baseline, cell.words, { size: WORDS, color: this.accent });
         else {
           const { glyphs, extent } = jianziGlyphs(cell.jianzi);
-          const centre = x + extent[0];
-          svg += this.event(cell.note, cell.jianzi, [x - 2, baseline - height, extent[0] + extent[1] + 4, height + JIANZI_SIZE * JIANZI_DEPTH],
+          const digits = cell.plain ? cell.note.pitches.length * DIGIT_WIDTH : 0;
+          const centre = x + digits + extent[0];
+          const inked = digits + extent[0] + extent[1];
+          svg += this.event(cell.note, cell.jianzi, [x - 2, baseline - height, inked + 4, height + JIANZI_SIZE * JIANZI_DEPTH],
+            (cell.plain ? plainDigits(cell.note.pitches, x + digits / 2, baseline - 6, this.ink) : '') +
             glyphs.map(g => this.glyph(g.text, centre + g.x, baseline, g.size)).join(''));
-          if (cell.mark) svg += this.punctuation(cell.mark, x + extent[0] + extent[1] + 1, baseline + 2);
+          if (cell.mark) svg += this.punctuation(cell.mark, x + inked + 1, baseline + 2);
         }
         x += cellWidth;
       }
@@ -198,19 +212,20 @@ export class JianziView {
   }
 
   /** A 减字 with its signs above and below. */
-  private standing({ note, jianzi, mark }: Extract<Cell, { kind: 'note' }>) {
+  private standing({ note, jianzi, plain, mark }: Extract<Cell, { kind: 'note' }>) {
     const { before, core, after } = spellJianzi(jianzi);
     const parts = [
       ...before.map(value => ({ value, size: JIANZI_SIGN_SIZE, ink: signInk(value), width: 1 })),
       ...(core ? [{ value: core, size: JIANZI_SIZE, ink: coreInk(core), width: /^(?:fy)?(?:F?C|B)/.test(core) ? 1.5 : 0.95 }] : []),
       ...after.map(value => ({ value, size: JIANZI_SIGN_SIZE, ink: signInk(value), width: 1 }))
     ];
-    const height = parts.reduce((h, p) => h + (p.ink[0] + p.ink[1]) * p.size, 0) + (parts.length - 1) * 2;
+    const digits = plain ? 34 : 0;
+    const height = digits + parts.reduce((h, p) => h + (p.ink[0] + p.ink[1]) * p.size, 0) + Math.max(0, parts.length - 1) * 2;
     return {
       height: height + 15,
       draw: (centre: number, top: number) => {
-        let y = top;
-        const svg = parts.map(p => {
+        let y = top + digits;
+        const svg = (plain ? plainDigits(note.pitches, centre, top + 22, this.ink) : '') + parts.map(p => {
           const baseline = y + p.ink[0] * p.size;
           y = baseline + p.ink[1] * p.size + 2;
           return this.glyph(p.value, centre - (p.width / 2) * p.size, baseline, p.size);

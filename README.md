@@ -22,7 +22,7 @@ For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kink
 
 `convertLegacy(oldText)` translates scores from musobuddy's original notation. It returns `{ text, problems }`; a problem marked `error` means some music could not be carried over.
 
-`respellShakuhachi(score, school)` gives the `q:` tokens in the signs of the other school, by note id, and `shakuhachiRegisters(score)` the register each fingered note is in.
+`respellShakuhachi(score, school)` gives the `q:` tokens in the signs of the other school, by note id, and `shakuhachiRegisters(score)` the register each fingered note is in. `shiftFingerings(score, steps)` moves guqin 减字 and shakuhachi fingerings by steps of the scale.
 
 `examples/` holds musobuddy's sample scores, converted and rendered.
 

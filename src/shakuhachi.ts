@@ -215,27 +215,34 @@ function* blownNotes(score: Score): Generator<{ voice: string; note: Note; given
 export const shakuhachiRegisters = (score: Score): Map<string, ShakuhachiRegister> =>
   new Map([...blownNotes(score)].filter(b => b.given.name).map(b => [b.note.id, b.register]));
 
-/** The tokens of all `q:` lines in the signs of a school, by note id. They sound the same. */
-export function respellShakuhachi(score: Score, school: School): Map<string, string> {
-  const written = schoolOf(score.header.settings.school);
-  const found = new Map<string, string>();
+/**
+ * Writes the fingerings of all notes again in the signs of a school, after `move` has changed their pitch. A token is
+ * undefined if there is no fingering for it; `rest` is what it has besides the fingering.
+ */
+export function respellNotes(score: Score, school: School, move: (note: Note, midi: number) => number) {
+  const { settings } = score.header;
+  const written = schoolOf(settings.school);
+  const ro = lowestRo(settings.flute);
   const registers = new Map<string, ShakuhachiRegister>();
-  for (const { voice, note, given, register, steps } of blownNotes(score)) {
-    const usual = given.name && steps !== undefined && written !== school ? usualFingering(steps, school) : undefined;
-    if (!usual) {
-      found.set(note.id, given.text);
-      registers.set(voice, register);
-      continue;
-    }
-    const carried = FINGERINGS[school][usual.name!]!.only ?? registers.get(voice) ?? 'otsu';
-    registers.set(voice, usual.register!);
+  return [...blownNotes(score)].map(({ voice, note, given, steps }): { note: Note; token?: string; rest: string } => {
+    if (!given.name || steps === undefined) return { note, token: given.text, rest: given.text };
     const rest = given.text.split(/[,，]/).filter(part => {
       const read = emptyShakuhachi(part);
       return part && !(readShakuhachiPart(part, read, written) && read.name);
     });
-    found.set(note.id, [(carried === usual.register ? '' : SIGNS[usual.register!]) + usual.text, ...rest].join(','));
-  }
-  return found;
+    const usual = usualFingering(move(note, steps + ro) - ro, school);
+    if (!usual) return { note, rest: rest.join(',') };
+    const carried = FINGERINGS[school][usual.name!]!.only ?? registers.get(voice) ?? 'otsu';
+    registers.set(voice, usual.register!);
+    const sign = carried === usual.register ? '' : SIGNS[usual.register!];
+    return { note, token: [sign + usual.text, ...rest].join(','), rest: rest.join(',') };
+  });
+}
+
+/** The tokens of all `q:` lines in the signs of a school, by note id. They sound the same. */
+export function respellShakuhachi(score: Score, school: School): Map<string, string> {
+  if (schoolOf(score.header.settings.school) === school) return new Map([...blownNotes(score)].map(b => [b.note.id, b.given.text]));
+  return new Map(respellNotes(score, school, (_, midi) => midi).map(({ note, token }) => [note.id, token ?? note.shakuhachi!.text]));
 }
 
 // ---- Drawing ----

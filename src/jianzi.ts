@@ -37,6 +37,14 @@ function readHui(raw: string): string | undefined {
   return +hui >= 1 && +hui < 14 ? hui.replace(/\.0$/, '') : undefined;
 }
 
+/** The other way round, for strings too. 10.1 has to stay a number, because 十一 is 11. */
+export function huiName(hui: string): string {
+  if (hui === '外') return hui;
+  const [whole, part] = hui.split('.');
+  const name = (+whole! >= 10 ? '十' : '') + (NUMERALS[+whole! % 10 - 1] ?? '');
+  return !part ? name : whole === '10' && +part <= 3 ? hui : name + NUMERALS[+part - 1];
+}
+
 /** Turns san-gou-1 into 散勾1. Pinyin "da" is both 大 and 打; it is the finger when it comes first. */
 function fromPinyin(part: string): string | undefined {
   if (!/^[a-z]/i.test(part)) return part;
@@ -134,6 +142,12 @@ export function readJianziPart(raw: string, jianzi: Jianzi): boolean {
   return true;
 }
 
+/** The stroke in the main part of a token, as it is written. */
+export function strokeName(raw: string): string {
+  const part = simplify(raw).split('｜').map(fromPinyin)[0] ?? '';
+  return part.match(/反撮|撮|拨/)?.[0] ?? part.match(CORE)?.[3] ?? '';
+}
+
 export const emptyJianzi = (text: string): Jianzi => ({ text, strings: [], actions: [] });
 
 // ---- Pitch ----
@@ -146,9 +160,9 @@ const STANDARD = [48, 50, 53, 55, 57, 60, 62];
 /** Sounding share of the string when it is stopped at each 徽, then at 外. */
 const LENGTHS = [1 / 8, 1 / 6, 1 / 5, 1 / 4, 1 / 3, 2 / 5, 1 / 2, 3 / 5, 2 / 3, 3 / 4, 4 / 5, 5 / 6, 7 / 8, 0.92];
 const OUTSIDE = 8 / 9;
-const HARMONICS = [36, 31, 28, 24, 19, 28, 12, 28, 19, 24, 28, 31, 36];
+export const HARMONICS = [36, 31, 28, 24, 19, 28, 12, 28, 19, 24, 28, 31, 36];
 
-function tonic(key: string): number {
+export function tonic(key: string): number {
   const pc = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[key[0]!]! + (key[1] === '#' ? 1 : key[1] === 'b' ? -1 : 0);
   return 48 + ((pc + 12) % 12);
 }
@@ -173,16 +187,25 @@ export function openStrings(tuning: string | undefined, key: string): number[] {
   });
 }
 
-function stoppedInterval(hui: string): number {
-  if (hui === '外') return Math.round(-12 * Math.log2(OUTSIDE));
+export function stoppedInterval(hui: string, rounded = true): number {
   const at = Math.floor(+hui);
   const from = LENGTHS[at - 1]!;
-  return Math.round(-12 * Math.log2(from + (LENGTHS[at]! - from) * (+hui - at)));
+  const semitones = -12 * Math.log2(hui === '外' ? OUTSIDE : from + (LENGTHS[at]! - from) * (+hui - at));
+  return rounded ? Math.round(semitones) : semitones;
 }
 
 const harmonicInterval = (hui: string) => HARMONICS[Math.min(13, Math.max(1, Math.round(hui === '外' ? 13 : +hui))) - 1]!;
 
-const PINCHES = new Set<JianziStroke | undefined>(['cuo', 'fancuo', 'bo']);
+export const PINCHES = new Set<JianziStroke | undefined>(['cuo', 'fancuo', 'bo']);
+
+/** A string that is plucked, and how. */
+export interface HeldString {
+  string: number;
+  open?: boolean;
+  harmonic?: boolean;
+  hui?: string;
+  midi: number;
+}
 
 /** Follows the hand through a piece, since 减字 leave out whatever stays the same as before. */
 export class JianziReader {
@@ -192,6 +215,8 @@ export class JianziReader {
   private inHarmonics = false;
   private ring?: { string: number; hui: string };
   private last: number[] = [];
+  /** The strings of the latest stroke, or none if it was unclear. */
+  held: HeldString[] = [];
 
   /** A 撮 on two strings that leaves open which of them is stopped. */
   isUnclear(j: Jianzi): boolean {
@@ -212,13 +237,14 @@ export class JianziReader {
       const sides: JianziSide[] = j.sides ?? strings.map((string, i) => (
         // A 撮 that does not say so is taken to have its first string open.
         j.sound === 'open' || (isPinch && !harmonic && i === 0 && strings.length > 1) ? { string, open: true } : { string }));
-      sounding = sides.flatMap(side => {
-        const from = open[side.string - 1]!;
-        const at = side.hui ?? hui;
-        if (side.open) return [from];
-        return at ? [from + (harmonic ? harmonicInterval(at) : stoppedInterval(at))] : [];
+      this.held = sides.flatMap(({ string, open: isOpen, hui: own }): HeldString[] => {
+        const from = open[string - 1]!;
+        const at = own ?? hui;
+        if (isOpen) return [{ string, open: true, midi: from }];
+        return at ? [{ string, harmonic, hui: at, midi: from + (harmonic ? harmonicInterval(at) : stoppedInterval(at)) }] : [];
       });
-      if (sounding.length < strings.length) sounding = [];
+      if (this.held.length < strings.length) this.held = [];
+      sounding = this.held.map(h => h.midi);
       if (j.sound !== 'open' && hui) {
         if (harmonic) this.harmonic = hui;
         else this.stopped = hui;

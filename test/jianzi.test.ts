@@ -169,11 +169,12 @@ describe('drawing 减字', () => {
     const piece = "T:流水\nC:A & B\nI:strings 5-6-1-2-3-5-6\nK:F\nM:2/4\nP:其一\n|: x 5 | [1. x 1, :| [2. x~ x !fine! |]\n" +
       'q: 散勾一 名九勾六,泛起,上七六 | 散挑三 _ | 泛七撮一六\nw: 山\nN:注';
     const views = ['jianzi', 'jianzi-vertical'] as const;
-    it.each(views)('%s keeps the 减字, texts and repeats, and nothing else', view => {
+    it.each(views)('%s keeps the 减字, texts and repeats, and digits without 减字', view => {
       const score = parse(piece);
       const out = render(score, { view });
       const ids = [...out.matchAll(/class="mj-event" data-id="(\w+)"/g)].map(m => m[1]);
-      expect(ids).toEqual(notes(score).filter(n => n.jianzi).map(n => n.id));
+      // All but the x that is tied over.
+      expect(ids).toEqual(notes(score).filter(n => n.jianzi || !n.placeholder).map(n => n.id));
       const plain = [...out.replace(/<title>.*?<\/title>/g, '').matchAll(/>([^<>]+)<\/text>/g)].map(m => m[1]).join('');
       for (const words of ['流水', 'A &amp; B', '其一', '「', '一遍', '从「再作', '二遍', '终', '注', '0k1+', ':shang76+']) expect(plain).toContain(words);
       expect(plain).not.toMatch(/山|1=F/);
