@@ -49,7 +49,7 @@ export function textWidth(value: string, size: number): number {
   let em = 0;
   for (const c of value) {
     const code = c.codePointAt(0)!;
-    if (code >= 0x2e80) em += 1;
+    if (code >= 0x2e80 || c === '※') em += 1;
     else if (/[\s.,:;'!|ilj()\[\]-]/.test(c)) em += 0.32;
     else if (/[A-ZmwMW]/.test(c)) em += 0.74;
     else em += 0.54;

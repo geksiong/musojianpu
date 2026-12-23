@@ -1,11 +1,11 @@
 import {
   accidentalGlyph, arpeggio, beatGlyph, decorationGlyph, label, navigationGlyph, place, type Glyph, type GlyphContext
 } from './glyphs.js';
-import { spellJianzi } from './jianzi.js';
+import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import { toNumber } from './fraction.js';
 import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
-  Change, Decoration, EndBarline, Extension, GraceGroup, Header, Jianzi, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
+  Change, Decoration, EndBarline, Extension, GraceGroup, Header, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
 } from './types.js';
 
 export interface RenderOptions {
@@ -22,6 +22,13 @@ export interface RenderOptions {
   showMarkings?: boolean;
   showLyrics?: boolean;
   showBarNumbers?: boolean;
+  /**
+   * `jianzi` shows the 减字 alone, in rows; `jianzi-vertical` in columns from right to left, as in old books. Both leave
+   * out rhythm, dynamics and lyrics. Scores without 减字 are always drawn as jianpu.
+   */
+  view?: 'jianpu' | 'jianzi' | 'jianzi-vertical';
+  /** Height of the columns in the `jianzi-vertical` view. Default 520. */
+  columnHeight?: number;
   /** Guqin 减字 under the notes. */
   showJianzi?: boolean;
   /**
@@ -45,8 +52,6 @@ const BAR_TOP = -11;
 const BAR_BOTTOM = 14;
 const LYRIC_SIZE = 15;
 const LYRIC_LINE = 20;
-const JIANZI_SIZE = 38;
-const JIANZI_SIGN_SIZE = 26;
 const LEFT_OF_NOTE = new Set(['su', 'sd', 'gua', 'guadown', 'li', 'lidown']);
 /** Nearest to the note first. */
 const STACK_ORDER = ['finger', 'ornament', 'technique', 'string', 'position', 'bowing'];
@@ -118,7 +123,40 @@ class Renderer {
   private get inner() { return this.width - 2 * this.margin; }
 
   run(): string {
-    if (this.options.showHeader !== false) this.header(this.score.header);
+    const { view = 'jianpu', showHeader = true } = this.options;
+    if (view !== 'jianpu' && hasJianzi(this.score)) this.jianziOnly(view === 'jianzi-vertical', showHeader);
+    else this.jianpu(showHeader);
+    const height = Math.ceil(this.y + this.margin);
+    const background = this.options.background
+      ? el('rect', { width: this.width, height, fill: this.options.background }) : '';
+    return el('svg', {
+      xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
+    }, this.fontFace() + background + this.out.join('\n'));
+  }
+
+  private jianziOnly(vertical: boolean, showHeader: boolean) {
+    const jianzi = new JianziView(this.ink, this.accent);
+    if (vertical) {
+      const { svg, height } = jianzi.columns(
+        this.score, this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader
+      );
+      this.out.push(svg);
+      this.y += height;
+    } else if (showHeader) this.header(this.score.header, false);
+    for (const block of this.score.blocks) {
+      if (block.kind === 'text') this.paragraph(block.text, 12, false);
+      else if (vertical) continue;
+      else if (block.kind !== 'music') this.paragraph(block.text, 15, true);
+      else {
+        const { svg, height } = jianzi.rows(block, this.margin, this.y, this.inner);
+        this.out.push(svg);
+        this.y += height;
+      }
+    }
+  }
+
+  private jianpu(showHeader: boolean) {
+    if (showHeader) this.header(this.score.header);
     let previousVoice: string | undefined;
     for (const block of this.score.blocks) {
       if (block.kind === 'music') {
@@ -128,18 +166,12 @@ class Renderer {
         this.musicLine(block);
       } else this.paragraph(block.text, block.kind === 'section' ? 15 : 12, block.kind === 'section');
     }
-    const height = Math.ceil(this.y + this.margin);
-    const background = this.options.background
-      ? el('rect', { width: this.width, height, fill: this.options.background }) : '';
-    return el('svg', {
-      xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
-    }, this.fontFace() + background + this.out.join('\n'));
   }
 
   private fontFace(): string {
     const url = this.options.jianziFont;
-    const used = this.options.showJianzi !== false && this.score.blocks.some(b =>
-      b.kind === 'music' && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
+    const alone = (this.options.view ?? 'jianpu') !== 'jianpu';
+    const used = (alone || this.options.showJianzi !== false) && hasJianzi(this.score);
     if (!url || !used) return '';
     const safe = url.replace(/["\\\s<>&]/g, c => (c === '&' ? '&amp;' : encodeURIComponent(c)));
     return el('style', {}, `@font-face{font-family:JianZiPu;src:url("${safe}")}`);
@@ -176,7 +208,7 @@ class Renderer {
     this.y += 8;
   }
 
-  private header(h: Header) {
+  private header(h: Header, withPitchAndMeter = true) {
     const centre = this.width / 2;
     const lines: [string, number, boolean][] = [];
     if (h.title) lines.push([h.title, 26, true]);
@@ -194,16 +226,19 @@ class Renderer {
       this.out.push(svg);
       x += width + 12;
     };
-    const key = keyLabel(h.key);
-    add(key.width, place(key, x, this.y - key.height * 0.86, this.ink));
-    if (h.meter) {
+    if (withPitchAndMeter) {
+      const key = keyLabel(h.key);
+      add(key.width, place(key, x, this.y - key.height * 0.86, this.ink));
+    }
+    if (h.meter && withPitchAndMeter) {
       const { width, svg } = this.meter(h.meter, x, this.y - 6);
       add(width, svg);
     }
     const setup = this.setup(h.settings);
     if (setup) add(textWidth(setup, 13), text(x, this.y, setup, { size: 13, color: this.ink }));
-    if (h.tempo) {
-      const g = tempoGlyph(h.tempo);
+    const tempo = withPitchAndMeter || !h.tempo ? h.tempo : h.tempo.text ? { text: h.tempo.text } : undefined;
+    if (tempo) {
+      const g = tempoGlyph(tempo);
       add(g.width, place(g, x, this.y - g.height + 2, this.ink));
     }
 
@@ -717,32 +752,6 @@ function barItem(measure: Measure, bar: NonNullable<Item['bar']>): Item {
   const left = !bar.end ? 1.5 : bar.end === ':|' ? 11 : bar.end === '|' && bar.start !== '||' ? 1 : 5;
   const extent: Extent = [left, bar.start === '|:' ? 11 : 1.5];
   return { lanes: { note: extent, mark: [0, 0], jianzi: [0, 0], lyric: [0, 0] }, stretch: 0, bar, measure };
-}
-
-/** 减字 centred on 0, with smaller signs to the left and right. Widths are fixed by the font. */
-function jianziGlyphs(jianzi: Jianzi) {
-  const { before, core, after } = spellJianzi(jianzi);
-  // Signs sit in the middle of a full-width cell; this is the part that has ink, apart from the wider 掐起.
-  const sign = (value: string) => (value === 'c+' ? { from: 0.16, width: 0.68 } : { from: 0.25, width: 0.5 });
-  const coreWidth = core ? JIANZI_SIZE * (/^(?:fy)?(?:F?C|B)/.test(core) ? 1.5 : 0.95) : 0;
-  const widths = (list: string[]) => list.reduce((w, s) => w + sign(s).width * JIANZI_SIGN_SIZE, 0);
-  const alone = core ? 0 : (widths(before) + widths(after)) / 2;
-  const left = core ? coreWidth / 2 + widths(before) : alone;
-  const right = core ? coreWidth / 2 + widths(after) : alone;
-  const glyphs: { text: string; x: number; size: number }[] = [];
-  let x = -left;
-  const add = (value: string) => {
-    const { from, width } = sign(value);
-    glyphs.push({ text: value, x: x - from * JIANZI_SIGN_SIZE, size: JIANZI_SIGN_SIZE });
-    x += width * JIANZI_SIGN_SIZE;
-  };
-  before.forEach(add);
-  if (core) glyphs.push({ text: core, x, size: JIANZI_SIZE });
-  x += coreWidth;
-  after.forEach(add);
-  // The canopy of a harmonic 撮 reaches higher than anything else.
-  const height = JIANZI_SIZE * (core?.startsWith('fyC') || core?.startsWith('fyF') ? 1.28 : 1.08);
-  return { glyphs, height, extent: [left, right] as Extent };
 }
 
 const accidentalWidth = (n: Note) =>

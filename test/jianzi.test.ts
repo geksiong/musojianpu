@@ -113,6 +113,47 @@ describe('drawing 减字', () => {
     expect(svg()).not.toMatch(/NaN|undefined|>x</);
     expect(svg({ showJianzi: false })).not.toContain('JianZiPu');
   });
+  describe('without jianpu', () => {
+    const piece = "T:流水\nC:A & B\nI:strings 5-6-1-2-3-5-6\nK:F\nM:2/4\nP:其一\n|: x 5 | [1. x 1, :| [2. x~ x !fine! |]\n" +
+      'q: 散勾一 名九勾六,泛起,上七六 | 散挑三 _ | 泛七撮一六\nw: 山\nN:注';
+    const views = ['jianzi', 'jianzi-vertical'] as const;
+    it.each(views)('%s keeps the 减字, texts and repeats, and nothing else', view => {
+      const score = parse(piece);
+      const out = render(score, { view });
+      const ids = [...out.matchAll(/class="mj-event" data-id="(\w+)"/g)].map(m => m[1]);
+      expect(ids).toEqual(notes(score).filter(n => n.jianzi).map(n => n.id));
+      const plain = [...out.replace(/<title>.*?<\/title>/g, '').matchAll(/>([^<>]+)<\/text>/g)].map(m => m[1]).join('');
+      for (const words of ['流水', 'A &amp; B', '其一', '「', '一遍', '从「再作', '二遍', '终', '注', '0k1+', ':shang76+']) expect(plain).toContain(words);
+      expect(plain).not.toMatch(/山|1=F/);
+      expect(out).not.toMatch(/NaN|undefined/);
+    });
+    it('goes back to the beginning without a repeat sign, and only once to 「', () => {
+      const out = (text: string) => render(parse(text), { view: 'jianzi' });
+      expect(out('x :|\nq: 散勾一')).toContain('从头再作');
+      expect(out('|: x :| x :|\nq: 散勾一 散勾一')).toMatch(/从「再作.*从头再作/s);
+    });
+    const long = 'K:F\nM:none\n' + '|: x x x x x x x x :|\nq: 散勾一 名七六勾六,绰,上七,猱,下九 泛七撮一六 散勾一 散勾一 散勾一 散勾一 散勾一\n'.repeat(12);
+    it.each(views)('%s stays on the page', view => {
+      for (const width of [200, 360, 800]) {
+        const out = render(parse(long), { view, width });
+        const height = +out.match(/height="(\d+)"/)![1]!;
+        expect(out.match(/mj-event/g)).toHaveLength(96);
+        for (const [, x, y, w, h] of out.matchAll(/class="mj-event"[^>]*><rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)) {
+          expect(+x!).toBeGreaterThanOrEqual(0);
+          expect(+x! + +w!).toBeLessThanOrEqual(width);
+          expect(+y! + +h!).toBeLessThanOrEqual(height);
+        }
+      }
+    });
+    it('reads from right to left', () => {
+      const out = render(parse(long), { view: 'jianzi-vertical', columnHeight: 300 });
+      const xs = [...out.matchAll(/class="mj-event"[^>]*><rect x="([-\d.]+)"/g)].map(m => +m[1]!);
+      expect(xs[0]).toBeGreaterThan(xs[10]!);
+    });
+    it('falls back to jianpu when there are no 减字', () => {
+      expect(render(parse('1 2'), { view: 'jianzi' })).toBe(render(parse('1 2')));
+    });
+  });
   it('embeds the font only when asked to and needed', () => {
     expect(svg()).not.toContain('@font-face');
     const font = 'a"b)</style>.ttf';

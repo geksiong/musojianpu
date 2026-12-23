@@ -165,6 +165,8 @@ q: 散勾一 散挑三 名九勾三,绰 勾四 上七六
 - In a stopped `撮` the first string is open and the second one is stopped.
 - `I:strings` sets the tuning, lowest string first. Without it, the strings are tuned 正调 (C D F G A c d).
 
+The 减字-only views mark the end of a bar with 、 and the end of a line of music with 。, so with `M:none` you can use both to show phrases. Repeats and navigation signs become words such as 从「再作.
+
 ## Voices
 
 ```jianpu
