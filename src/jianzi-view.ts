@@ -1,5 +1,5 @@
 import { emptyJianzi, spellJianzi } from './jianzi.js';
-import { Columns, verticalLength, verticalText, type Piece } from './columns.js';
+import { Columns, verticalLength, verticalText, type Piece, type Strip } from './columns.js';
 import { DIGIT_WIDTH, el, escapeXml, plainDigits, text, textWidth } from './svg.js';
 import type { Jianzi, MusicLine, NavigationMark, Note, Score } from './types.js';
 
@@ -122,14 +122,14 @@ export class JianziView {
   }
 
   /** One line of music, wrapped between bars where possible. */
-  rows(block: MusicLine, left: number, top: number, width: number): { svg: string; height: number } {
+  rows(block: MusicLine, left: number, top: number, width: number): Strip[] {
     const cells = this.cells(block).map(cell => {
       if (cell.kind === 'words') return { cell, width: textWidth(cell.words, WORDS) + 8, height: 0 };
       const { extent, height } = jianziGlyphs(cell.jianzi);
       const digits = cell.plain ? cell.note.pitches.length * DIGIT_WIDTH : 0;
       return { cell, width: digits + extent[0] + extent[1] + (cell.mark ? PUNCTUATION + 10 : 8), height };
     });
-    if (!cells.length) return { svg: '', height: 0 };
+    if (!cells.length) return [];
 
     const bars: (typeof cells)[] = [[]];
     let ended = false;
@@ -158,9 +158,10 @@ export class JianziView {
       }
     }
 
-    let svg = '';
     let y = top;
-    for (const row of rows) {
+    return rows.map((row, i) => {
+      let svg = '';
+      const from = y;
       const height = Math.max(JIANZI_SIZE * 1.08, ...row.map(c => c.height));
       const baseline = y + 12 + height;
       let x = left;
@@ -178,9 +179,9 @@ export class JianziView {
         }
         x += cellWidth;
       }
-      y = baseline + JIANZI_SIZE * JIANZI_DEPTH;
-    }
-    return { svg: el('g', { class: 'mj-system' }, svg), height: y - top + 6 };
+      y = baseline + JIANZI_SIZE * JIANZI_DEPTH + (i === rows.length - 1 ? 6 : 0);
+      return { svg: el('g', { class: 'mj-system' }, svg), height: y - from };
+    });
   }
 
   private punctuation(mark: '、' | '。', x: number, baseline: number): string {
@@ -188,7 +189,7 @@ export class JianziView {
   }
 
   /** The whole score in ruled columns, read from the right. Goes on in another frame below when the width is used up. */
-  columns(score: Score, left: number, top: number, width: number, columnHeight: number, showHeader: boolean): { svg: string; height: number } {
+  columns(score: Score, left: number, top: number, width: number, columnHeight: number, showHeader: boolean): Strip[] {
     const page = new Columns(this.ink, this.accent, columnHeight, COLUMN);
     if (showHeader) {
       const tuning = score.header.settings.strings?.replace(/[1-7](?:[-\s]?[1-7]){6}/, m => chinese(m.replace(/\D/g, '')));

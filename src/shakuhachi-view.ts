@@ -1,5 +1,5 @@
 /** Shakuhachi scores as the Kinko and Tozan schools print them: kana in columns, with the rhythm beside them. */
-import { Columns, verticalLength, verticalText, type Piece } from './columns.js';
+import { Columns, verticalLength, verticalText, type Piece, type Strip } from './columns.js';
 import { toNumber } from './fraction.js';
 import { KANA_FONT, sideMark, smallKana, spellFingerings, techniqueLabel, type School } from './shakuhachi.js';
 import { dot, el, escapeXml, line, plainDigits, text } from './svg.js';
@@ -45,7 +45,7 @@ export class ShakuhachiView {
     this.slurs = new Map(score.slurs.map(s => [s.start, s.end]));
   }
 
-  draw(left: number, top: number, width: number, columnHeight: number, setup: string | undefined): { svg: string; height: number } {
+  draw(left: number, top: number, width: number, columnHeight: number, setup: string | undefined): Strip[] {
     const page = new Columns(this.ink, this.accent, columnHeight, COLUMN);
     if (setup !== undefined) page.header(this.score.header, setup);
     const { meter } = this.score.header;

@@ -4,6 +4,7 @@ import {
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import { toNumber } from './fraction.js';
 import { isShakuhachi, KANA_FONT, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
+import { FRAME_EDGE, FRAME_GAP, type Strip } from './columns.js';
 import { ShakuhachiView } from './shakuhachi-view.js';
 import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
@@ -44,6 +45,13 @@ export interface RenderOptions {
   jianziFont?: string;
   /** Finger numbers as 一二三 or 123. Default `chinese`. */
   fingering?: 'chinese' | 'arabic';
+}
+
+export interface PageOptions extends RenderOptions {
+  /** Height of a page in SVG units. The default makes the page as tall as A4 for its width. */
+  pageHeight?: number;
+  /** "2 / 3" at the foot of the page, if there is more than one. */
+  showPageNumbers?: boolean;
 }
 
 type Playable = Note | Extension;
@@ -104,6 +112,28 @@ export function render(score: Score, options: RenderOptions = {}): string {
   return new Renderer(score, options).run();
 }
 
+/**
+ * Draws a score as pages of the same size, each a standalone SVG document. Pages end between lines of music, and a
+ * heading stays with the music after it. In the vertical views the columns are made to fill the page.
+ */
+export function renderPages(score: Score, options: PageOptions = {}): string[] {
+  return new Renderer(score, options).pages(options);
+}
+
+/** Where a page may end. */
+interface Break {
+  /** Index into the output. */
+  from: number;
+  top: number;
+  /** Space above that is left out between pages. */
+  gap: number;
+  /** Must not be the last thing on a page. */
+  heading: boolean;
+  text: boolean;
+}
+
+const FOOTER = 26;
+
 class Renderer {
   private width: number;
   private margin: number;
@@ -112,6 +142,7 @@ class Renderer {
   private context: GlyphContext;
   private out: string[] = [];
   private y: number;
+  private breaks: Break[] = [];
   /** Position of each note and extension within its voice. */
   private order = new Map<string, { voice: string; index: number }>();
   private ties: (Span & { voice: string })[] = [];
@@ -128,47 +159,109 @@ class Renderer {
 
   private get inner() { return this.width - 2 * this.margin; }
 
-  run(): string {
+  private layOut() {
     const { view = 'jianpu', showHeader = true } = this.options;
     if (view === 'shakuhachi' && isShakuhachi(this.score.header.settings.instrument)) this.shakuhachi(showHeader);
     else if (view.startsWith('jianzi') && hasJianzi(this.score)) this.jianziOnly(view === 'jianzi-vertical', showHeader);
     else this.jianpu(showHeader);
-    const height = Math.ceil(this.y + this.margin);
+  }
+
+  run(): string {
+    this.layOut();
+    return this.document(Math.ceil(this.y + this.margin), this.out.join('\n'));
+  }
+
+  pages({ pageHeight = this.width * Math.SQRT2, showPageNumbers = true, columnHeight = 520 }: PageOptions): string[] {
+    const foot = showPageNumbers ? Math.max(this.margin, FOOTER) : this.margin;
+    const room = Math.max(200, pageHeight - this.margin - foot);
+    // As many frames of about the wanted height as fill the page.
+    const frames = Math.max(1, Math.round((room + FRAME_GAP) / (columnHeight + FRAME_EDGE + FRAME_GAP)));
+    const fill = (space: number) => {
+      this.options = { ...this.options, columnHeight: Math.floor((space + FRAME_GAP) / frames - FRAME_EDGE - FRAME_GAP) };
+      this.out = [];
+      this.breaks = [];
+      this.y = this.margin;
+      this.layOut();
+      return this.paginate(room);
+    };
+    let pages = fill(room);
+    const last = pages.at(-1)!;
+    const height = last.bottom - last.top + (last.breaks[0]?.gap ?? 0);
+    if ((this.options.view ?? 'jianpu') !== 'jianpu' && pages.length > 1 && last.breaks.every(b => b.text) && height < room / 5) {
+      // Make room for a remark that would otherwise have a page to itself.
+      const tighter = fill(room - height);
+      pages = tighter.length < pages.length ? tighter : fill(room);
+    }
+    return pages.map(({ from, to, top, bottom }, i) => {
+      const scale = Math.min(1, room / (bottom - top));
+      const move = `translate(${round((this.width * (1 - scale)) / 2)} ${round(this.margin - top * scale)})${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}`;
+      const number = showPageNumbers && pages.length > 1
+        ? text(this.width / 2, pageHeight - foot / 2 + 4, `${i + 1} / ${pages.length}`, { size: 11, anchor: 'middle', color: this.ink }) : '';
+      return this.document(round(pageHeight), el('g', { transform: move }, this.out.slice(from, to).join('\n')) + number);
+    });
+  }
+
+  private paginate(room: number) {
+    const end = { from: this.out.length, top: this.y, gap: 0 };
+    const pages: { from: number; to: number; top: number; bottom: number; breaks: Break[] }[] = [];
+    let group: Break[] = [];
+    this.breaks.forEach((b, i) => {
+      group.push(b);
+      const next = this.breaks[i + 1];
+      if (b.heading && next) return;
+      const { from: to, top, gap } = next ?? end;
+      const bottom = top - gap;
+      const page = pages.at(-1);
+      if (page && bottom - page.top <= room) {
+        page.breaks.push(...group);
+        Object.assign(page, { to, bottom });
+      } else pages.push({ from: group[0]!.from, to, top: group[0]!.top, bottom, breaks: group });
+      group = [];
+    });
+    return pages.length ? pages : [{ from: 0, to: end.from, top: this.margin, bottom: Math.max(end.top, this.margin + 1), breaks: [] }];
+  }
+
+  private breakable({ heading = false, text = false, gap = 0 } = {}) {
+    this.y += gap;
+    this.breaks.push({ from: this.out.length, top: this.y, gap, heading, text });
+  }
+
+  private strips(strips: Strip[]) {
+    for (const { svg, height, gap } of strips) {
+      this.breakable({ gap });
+      this.out.push(svg);
+      this.y += height;
+    }
+  }
+
+  private document(height: number, content: string): string {
     const background = this.options.background
       ? el('rect', { width: this.width, height, fill: this.options.background }) : '';
     return el('svg', {
       xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
-    }, this.fontFace() + background + this.out.join('\n'));
+    }, this.fontFace() + background + content);
   }
 
   private shakuhachi(showHeader: boolean) {
     const school = this.options.school ?? this.school;
     const setup = [this.score.header.settings.flute, SCHOOLS[school]].filter(Boolean).join('　');
-    const { svg, height } = new ShakuhachiView(this.score, school, this.ink, this.accent)
-      .draw(this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader ? setup : undefined);
-    this.out.push(svg);
-    this.y += height;
+    this.strips(new ShakuhachiView(this.score, school, this.ink, this.accent)
+      .draw(this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader ? setup : undefined));
     for (const block of this.score.blocks) if (block.kind === 'text') this.paragraph(block.text, 12, false);
   }
 
   private jianziOnly(vertical: boolean, showHeader: boolean) {
     const jianzi = new JianziView(this.ink, this.accent);
     if (vertical) {
-      const { svg, height } = jianzi.columns(
+      this.strips(jianzi.columns(
         this.score, this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader
-      );
-      this.out.push(svg);
-      this.y += height;
+      ));
     } else if (showHeader) this.header(this.score.header, false);
     for (const block of this.score.blocks) {
       if (block.kind === 'text') this.paragraph(block.text, 12, false);
       else if (vertical) continue;
       else if (block.kind !== 'music') this.paragraph(block.text, 15, true);
-      else {
-        const { svg, height } = jianzi.rows(block, this.margin, this.y, this.inner);
-        this.out.push(svg);
-        this.y += height;
-      }
+      else this.strips(jianzi.rows(block, this.margin, this.y, this.inner));
     }
   }
 
@@ -178,7 +271,7 @@ class Renderer {
     for (const block of this.score.blocks) {
       if (block.kind === 'music') {
         const name = this.score.voices.find(v => v.id === block.voice)?.name;
-        if (name && this.score.voices.length > 1 && block.voice !== previousVoice) this.paragraph(name, 12, false);
+        if (name && this.score.voices.length > 1 && block.voice !== previousVoice) this.paragraph(name, 12, false, true);
         previousVoice = block.voice;
         this.musicLine(block);
       } else this.paragraph(block.text, block.kind === 'section' ? 15 : 12, block.kind === 'section');
@@ -220,9 +313,11 @@ class Renderer {
 
   // ---- Header and text ----
 
-  private paragraph(value: string, size: number, bold: boolean) {
-    if (this.y > this.margin) this.y += 8;
+  private paragraph(value: string, size: number, bold: boolean, heading = bold) {
+    let gap = this.y > this.margin ? 8 : 0;
     for (const part of wrapText(value, size, this.inner)) {
+      this.breakable({ heading, text: true, gap });
+      gap = 0;
       this.y += size * 1.5;
       this.out.push(text(this.margin, this.y, part, { size, bold, color: this.ink }));
     }
@@ -230,6 +325,7 @@ class Renderer {
   }
 
   private header(h: Header, withPitchAndMeter = true) {
+    this.breakable({ heading: true });
     const centre = this.width / 2;
     const lines: [string, number, boolean][] = [];
     if (h.title) lines.push([h.title, 26, true]);
@@ -543,7 +639,7 @@ class Renderer {
     }
 
     const top = sky.highest;
-    this.y += 18;
+    this.breakable({ gap: 18 });
     const originY = this.y - top * scale;
     const transform = `translate(${round(this.margin)} ${round(originY)})${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}`;
     this.out.push(el('g', { class: 'mj-system', transform }, out.join('')));

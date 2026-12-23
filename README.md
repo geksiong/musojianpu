@@ -14,6 +14,8 @@ const svg = render(score, { width: 800 });  // an SVG document as a string
 
 Each note is a `<g class="mj-event">` with `data-id`, `data-start` and `data-end`, the last two being offsets into the source text. Use them for click handling, selection and playback highlighting. See `RenderOptions` for colours and what to show.
 
+`renderPages(score, options)` returns an array of SVG documents for printing, one per page. Pages end between lines of music. `pageHeight` defaults to the proportions of A4.
+
 For guqin, `view: 'jianzi'` draws the 减字 alone in rows, and `view: 'jianzi-vertical'` in ruled columns from right to left. Both leave out rhythm, dynamics and lyrics.
 
 For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kinko and Tozan schools print them, with the rhythm. `school: 'kinko' | 'tozan'` picks the signs and converts between them if needed.

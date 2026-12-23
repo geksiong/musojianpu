@@ -3,6 +3,17 @@ import { el, escapeXml, line, round, text, textWidth, TEXT_FONT } from './svg.js
 import type { Header } from './types.js';
 
 const PAD = 14;
+export const FRAME_GAP = 20;
+/** What the double line adds to the height of the columns. */
+export const FRAME_EDGE = 8;
+
+/** Part of a drawing that a page break must not cut through. */
+export interface Strip {
+  svg: string;
+  height: number;
+  /** Space above, which a new page does not need. */
+  gap?: number;
+}
 
 /** Something of a fixed height, drawn around the middle of a column. */
 export interface Piece {
@@ -64,8 +75,8 @@ export class Columns {
     if (details.length) this.heading(details, 13, this.ink, 2, false);
   }
 
-  /** Goes on in another frame below when the width is used up. */
-  draw(left: number, top: number, width: number): { svg: string; height: number } {
+  /** One frame below the other, each as wide as fits. */
+  draw(left: number, top: number, width: number): Strip[] {
     const { columns, columnHeight } = this;
     const fits = Math.max(1, Math.floor((width - 8) / this.columnWidth));
     // A short score gets a frame of its own size; a long one fills the page, down to empty columns at the end.
@@ -74,10 +85,11 @@ export class Columns {
     const frameWidth = perFrame * step + 8;
     const x0 = left + (width - frameWidth) / 2;
     const rule = { fill: 'none', stroke: this.ink, 'stroke-opacity': 0.55 };
-    let svg = '';
+    const strips: Strip[] = [];
     let y = top;
     for (let from = 0; from < columns.length; from += perFrame) {
-      if (from) y += 20;
+      const gap = from ? FRAME_GAP : 0;
+      y += gap;
       let frame = el('rect', { x: x0, y, width: frameWidth, height: columnHeight + 8, 'stroke-width': 2, ...rule }) +
         el('rect', { x: x0 + 4, y: y + 4, width: frameWidth - 8, height: columnHeight, 'stroke-width': 0.7, ...rule });
       for (let i = 1; i < perFrame; i++) {
@@ -92,10 +104,10 @@ export class Columns {
           at += p.height;
         }
       });
-      svg += el('g', { class: 'mj-system' }, frame);
-      y += columnHeight + 8;
+      strips.push({ svg: el('g', { class: 'mj-system' }, frame), height: columnHeight + FRAME_EDGE, gap });
+      y += columnHeight + FRAME_EDGE;
     }
-    return { svg, height: y - top };
+    return strips;
   }
 }
 
