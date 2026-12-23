@@ -40,6 +40,58 @@ describe('reading 减字', () => {
   });
 });
 
+describe('撮 with both sides written out', () => {
+  it('reads each side', () => {
+    expect(notes(parse('x\nq: 撮名十六｜三,吟'))[0]!.jianzi).toEqual({
+      text: '撮名十六｜三,吟', sound: 'stopped', finger: 'ring', hui: '10', stroke: 'cuo', strings: [6, 3],
+      sides: [{ string: 6, finger: 'ring', hui: '10' }, { string: 3, open: true }], actions: [{ name: 'yin' }]
+    });
+  });
+  it.each([
+    ['撮名十六｜三', "1'+1", 'Cs10,6|03+'],
+    ['撮三｜名十六', "1'+1", 'C03|s10,6+'],
+    ['撮名十三｜六', '5+4', 'Cs10,3|06+'],
+    ['撮大九七｜名十四', "3'+5", 'Cv9,7|s10,4+'],
+    ['撮名九四六｜散二', "#1'+6,", 'Cs9.4,6|02+'],
+    ['撮名十六弦｜三', "1'+1", 'Cs10,6|03+'],
+    ['撮名10六｜3', "1'+1", 'Cs10,6|03+'],
+    ['cuo-ming-10-6｜san-3', "1'+1", 'Cs10,6|03+'],
+    ['泛撮七一｜七六', "5'+5", 'fyC7,1|7,6+'],
+    ['撮一｜六', '5+5,', 'C01|06+'],
+    ['反撮名十六｜三,绰', "1'+1", 'FCs10/6|03+']
+  ])('%s', (token, pitches, keys) => {
+    expect(codes(parse(`K:F\nx\nq: ${token}`))).toEqual([]);
+    expect(sounds(token)).toBe(pitches);
+    expect(spell(token)).toBe(keys);
+  });
+  it('goes on from the stopped string', () => {
+    expect(sounds('撮名十六｜三 上九 勾六 掐起')).toBe("1'+1 2' 2' 1'");
+    expect(sounds('名九勾六 撮名六｜三')).toBe("2' 2'+1");
+  });
+  it('warns when the short form leaves it open', () => {
+    const [d, ...more] = parse('K:F\nx x\nq: 散勾一 名十撮三六,吟').diagnostics;
+    expect(more).toEqual([]);
+    expect(d).toMatchObject({ severity: 'warning', code: 'unclear-pinch', line: 3, column: 8 });
+    expect(d!.message).toContain('撮三｜名十六');
+    expect(d!.message).toContain('撮名十三｜六');
+    expect(codes(parse('K:F\nx x x x\nq: 散撮一六 泛七撮一六,泛起 撮二七,泛止 散勾一'))).toEqual([]);
+  });
+  it('rejects half-written ones', () => {
+    for (const bad of ['撮名十六｜', '撮｜三', '名十撮六｜三', '撮名十六｜三｜二', '勾名十六｜三', '散撮名十六｜三', '撮散十六｜三', '撮名十六|三']) {
+      const errors = parse(`K:F\nx\nq: ${bad}`).diagnostics.filter(d => d.code === 'bad-jianzi');
+      expect(errors.length, bad).toBeGreaterThan(0);
+      if (bad.includes('撮')) expect(errors[0]!.message).toContain('｜');
+    }
+  });
+  it('is what old scores turn into, with the same sound', () => {
+    const { text, problems } = convertLegacy('@instrument: guqin\n@key: 1=F\n| {名十撮三六,吟} {散撮一六} |');
+    expect(problems).toEqual([]);
+    expect(text).toContain('q: 撮三｜名十六,吟 散撮一六');
+    expect(notes(parse(text)).map(show)).toEqual(["1'+1", '5+5,']);
+    expect(codes(parse(text))).toEqual([]);
+  });
+});
+
 describe('lining up with the music', () => {
   const place = (text: string) => notes(parse(text)).map(n => n.jianzi?.text ?? '.').join(' ');
   it('skips rests and dashes, and follows bar lines', () => {

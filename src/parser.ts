@@ -1,8 +1,9 @@
 import { DEFAULT_SHORTHANDS, lookupDecoration, lookupNavigation, suggestDecoration } from './decorations.js';
 import { add, compare, frac, mul, toNumber, type Fraction } from './fraction.js';
-import { emptyJianzi, JianziReader, openStrings, readJianziPart, toPitches } from './jianzi.js';
+import { emptyJianzi, JianziReader, openStrings, readJianziPart, spellOutPinch, toPitches } from './jianzi.js';
 import { tokenizeLyrics } from './lyrics.js';
 import type {
+  Jianzi,
   Accidental, Annotation, Block, Change, Decoration, Diagnostic, EndBarline, Extension, GraceGroup, Hairpin,
   Header, Measure, Meter, MusicLine, NavigationMark, Note, Pitch, Score, Slur, SourceRange, StartBarline,
   Tempo, Tuplet, Voice
@@ -584,6 +585,8 @@ class Parser {
 
   // ---- Guqin tablature ----
 
+  private readonly jianziAt = new Map<Jianzi, SourceRange>();
+
   private jianzi(value: string, start: number, source: SourceRange) {
     const line = this.lastLine;
     if (!line) return this.report('error', 'stray-jianzi', '减字 (q:) must follow a line of music', source);
@@ -609,9 +612,13 @@ class Parser {
       else if (!/^[_*]$/.test(m[0])) {
         const jianzi = emptyJianzi(m[0]);
         const unknown = m[0].split(/[,，]/).filter(part => part && !readJianziPart(part, jianzi));
-        if (unknown.length) this.report('error', 'bad-jianzi', `Cannot read "${unknown.join(',')}" as 减字; write e.g. 散勾一, 名九勾六 or 吟`, at);
+        if (unknown.length) {
+          const example = /[撮拨]/.test(unknown.join()) ? '撮名十六｜三 (with a full-width ｜) or 散撮一六' : '散勾一, 名九勾六 or 吟';
+          this.report('error', 'bad-jianzi', `Cannot read "${unknown.join(',')}" as 减字; write e.g. ${example}`, at);
+        }
         if (note.jianzi) this.report('warning', 'duplicate-jianzi', 'This note already has 减字 from another q: line', at);
         note.jianzi = jianzi;
+        this.jianziAt.set(jianzi, at);
       }
     }
     if (extra) this.report('warning', 'jianzi-overflow', `This line has ${extra} more 减字 than notes`, source);
@@ -630,6 +637,12 @@ class Parser {
         for (const item of block.measures.flatMap(m => m.items)) {
           if (item.kind === 'change') key = item.key ?? key;
           if (item.kind !== 'note') continue;
+          if (item.jianzi && reader.isUnclear(item.jianzi)) {
+            const [firstOpen, secondOpen] = item.jianzi.text.split(/[,，]/).map(spellOutPinch).find(Boolean) ?? ['撮三｜名十六', '撮名十三｜六'];
+            this.report('warning', 'unclear-pinch',
+              `"${item.jianzi.text}" does not say which string is stopped. Write ${firstOpen} if it is the second one (assumed here), or ${secondOpen} if it is the first`,
+              this.jianziAt.get(item.jianzi) ?? item.source);
+          }
           const sounding = item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
           if (item.placeholder) {
             item.pitches = sounding.length ? sounding : !item.jianzi && tied ? tied.pitches.map(p => ({ ...p })) : [];

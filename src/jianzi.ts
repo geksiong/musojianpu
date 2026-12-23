@@ -1,5 +1,5 @@
 /** Guqin 减字: reading tokens such as 名九勾六, working out what they sound, and spelling them for the JianZiPu font. */
-import type { Jianzi, JianziActionName, JianziFinger, JianziStroke, Pitch } from './types.js';
+import type { Jianzi, JianziActionName, JianziFinger, JianziSide, JianziStroke, Pitch } from './types.js';
 
 const FINGERS: Record<string, JianziFinger> = { 大: 'thumb', 食: 'index', 中: 'middle', 名: 'ring', 跪: 'kneeling' };
 const STROKES: Record<string, JianziStroke> = {
@@ -21,6 +21,7 @@ const HUI = '十[一二三](?:[一二三四五六七八九半])?|十[四五六�
 const CORE = new RegExp(
   `^([散泛大食中名跪])?(${HUI})?(反撮|如一|掐起|带起|[勾剔抹挑打摘劈托历撮轮滚拂锁拨罨掐])?([一二三四五六七1-7]{0,2})$`
 );
+const SIDE = new RegExp(`^([散大食中名跪])?(${HUI})?([一二三四五六七1-7])弦?$`);
 const SLIDE = new RegExp(`^([上下])(${HUI})$`);
 
 /** 九 → 9, 七六 → 7.6, 十八 → 10.8, 十三 → 13. */
@@ -54,9 +55,55 @@ function fromPinyin(part: string): string | undefined {
   return out;
 }
 
+const stringNumber = (s: string) => (NUMERALS.includes(s) ? NUMERALS.indexOf(s) + 1 : +s);
+const simplify = (raw: string) => [...raw].map(c => TRADITIONAL[c] ?? c).join('');
+
+/** A side without a finger or 徽 is an open string: 撮名十六｜三. */
+function readSide(text: string): JianziSide | undefined {
+  const m = text.match(SIDE);
+  if (!m) return undefined;
+  const [, how, huiText, string] = m;
+  const hui = huiText ? readHui(huiText) : undefined;
+  if (huiText && (!hui || how === '散')) return undefined;
+  const side: JianziSide = { string: stringNumber(string!) };
+  if ((!how || how === '散') && !hui) side.open = true;
+  if (how && FINGERS[how]) side.finger = FINGERS[how];
+  if (hui) side.hui = hui;
+  return side;
+}
+
+function readSides(text: string, jianzi: Jianzi): boolean {
+  const halves = text.split('｜').map(fromPinyin);
+  const start = halves[0]?.match(/^([散泛])?(反撮|撮|拨)(.+)$/);
+  if (!start || halves.length !== 2) return false;
+  const [, how, stroke, first] = start;
+  const left = readSide(first!);
+  const right = readSide(halves[1] ?? '');
+  if (!left || !right) return false;
+  const held = [left, right].filter(s => !s.open).at(-1);
+  if (held ? how === '散' : how === '泛') return false;
+  jianzi.sound = how === '泛' ? 'harmonic' : held ? 'stopped' : 'open';
+  if (held?.finger) jianzi.finger = held.finger;
+  if (held?.hui) jianzi.hui = held.hui;
+  jianzi.stroke = STROKES[stroke!]!;
+  jianzi.strings = [left.string, right.string];
+  jianzi.sides = [left, right];
+  return true;
+}
+
+/** Both ways to spell out a 撮 like 名十撮三六: with the first string open, as it is taken, and with the second one. */
+export function spellOutPinch(raw: string): [firstOpen: string, secondOpen: string] | undefined {
+  const m = fromPinyin(simplify(raw))?.match(CORE);
+  if (!m || !/^(反撮|撮|拨)$/.test(m[3] ?? '') || m[4]?.length !== 2 || m[1] === '散' || m[1] === '泛') return undefined;
+  const [, finger = '', hui = '', stroke, strings = ''] = m;
+  const [a, b] = strings;
+  return finger || hui ? [`${stroke}${a}｜${finger}${hui}${b}`, `${stroke}${finger}${hui}${a}｜${b}`] : undefined;
+}
+
 /** Reads one part of a token into `jianzi`. Returns false if it is not 减字. */
 export function readJianziPart(raw: string, jianzi: Jianzi): boolean {
-  const simplified = [...raw].map(c => TRADITIONAL[c] ?? c).join('');
+  const simplified = simplify(raw);
+  if (simplified.includes('｜')) return readSides(simplified, jianzi);
   const part = fromPinyin(simplified);
   if (!part) return false;
   if (ACTIONS[part]) {
@@ -83,7 +130,7 @@ export function readJianziPart(raw: string, jianzi: Jianzi): boolean {
   if (hui) jianzi.hui = hui;
   if (stroke && STROKES[stroke]) jianzi.stroke = STROKES[stroke];
   else if (stroke) jianzi.actions.push({ name: ACTIONS[stroke]! });
-  if (strings) jianzi.strings = [...strings].map(s => (NUMERALS.includes(s) ? NUMERALS.indexOf(s) + 1 : +s));
+  if (strings) jianzi.strings = [...strings].map(stringNumber);
   return true;
 }
 
@@ -135,6 +182,8 @@ function stoppedInterval(hui: string): number {
 
 const harmonicInterval = (hui: string) => HARMONICS[Math.min(13, Math.max(1, Math.round(hui === '外' ? 13 : +hui))) - 1]!;
 
+const PINCHES = new Set<JianziStroke | undefined>(['cuo', 'fancuo', 'bo']);
+
 /** Follows the hand through a piece, since 减字 leave out whatever stays the same as before. */
 export class JianziReader {
   private string?: number;
@@ -143,6 +192,11 @@ export class JianziReader {
   private inHarmonics = false;
   private ring?: { string: number; hui: string };
   private last: number[] = [];
+
+  /** A 撮 on two strings that leaves open which of them is stopped. */
+  isUnclear(j: Jianzi): boolean {
+    return PINCHES.has(j.stroke) && !j.sides && j.strings.length > 1 && j.sound !== 'open' && j.sound !== 'harmonic' && !this.inHarmonics;
+  }
 
   /** Sounding pitches, or an empty list if the 减字 so far don't settle them. */
   read(j: Jianzi, open: number[]): number[] {
@@ -154,20 +208,27 @@ export class JianziReader {
       const strings = j.strings.length ? j.strings : this.string ? [this.string] : [];
       const harmonic = j.sound === 'harmonic' || (this.inHarmonics && j.sound !== 'open');
       const hui = j.hui ?? (harmonic ? this.harmonic : this.stopped);
-      const isPinch = j.stroke === 'cuo' || j.stroke === 'fancuo' || j.stroke === 'bo';
-      sounding = strings.flatMap((s, i) => {
-        // In a stopped 撮 the first string is open and the second one stopped.
-        if (j.sound === 'open' || (isPinch && !harmonic && i === 0 && strings.length > 1)) return [open[s - 1]!];
-        if (!hui) return [];
-        return [open[s - 1]! + (harmonic ? harmonicInterval(hui) : stoppedInterval(hui))];
+      const isPinch = PINCHES.has(j.stroke);
+      const sides: JianziSide[] = j.sides ?? strings.map((string, i) => (
+        // A 撮 that does not say so is taken to have its first string open.
+        j.sound === 'open' || (isPinch && !harmonic && i === 0 && strings.length > 1) ? { string, open: true } : { string }));
+      sounding = sides.flatMap(side => {
+        const from = open[side.string - 1]!;
+        const at = side.hui ?? hui;
+        if (side.open) return [from];
+        return at ? [from + (harmonic ? harmonicInterval(at) : stoppedInterval(at))] : [];
       });
       if (sounding.length < strings.length) sounding = [];
       if (j.sound !== 'open' && hui) {
         if (harmonic) this.harmonic = hui;
         else this.stopped = hui;
       }
-      this.string = strings.at(-1) ?? this.string;
-      if (this.string && hui && !harmonic && (j.finger === 'ring' || j.finger === 'kneeling')) this.ring = { string: this.string, hui };
+      // Slides go on from the string that is held down.
+      this.string = sides.filter(s => !s.open).at(-1)?.string ?? strings.at(-1) ?? this.string;
+      const ringed = j.sides?.filter(s => s.finger === 'ring' || s.finger === 'kneeling').at(-1);
+      if (ringed && !harmonic) {
+        if (ringed.hui ?? hui) this.ring = { string: ringed.string, hui: (ringed.hui ?? hui)! };
+      } else if (this.string && hui && !harmonic && (j.finger === 'ring' || j.finger === 'kneeling')) this.ring = { string: this.string, hui };
     }
     for (const { hui } of j.actions) {
       if (!hui) continue;
@@ -236,7 +297,12 @@ export function spellJianzi(j: Jianzi): { before: string[]; core?: string; after
   } else if (j.stroke && PINCH_KEYS[j.stroke]) {
     const side = (s: number | undefined) => finger + hui + approach + (hui && hui !== '0' && !approach && s ? ',' : '') + (s ?? '');
     const first = strings.length < 2 || j.sound === 'open' || harmonic || !(finger || hui) ? side(strings[0]) : `0${strings[0]}`;
-    core = harmonic + PINCH_KEYS[j.stroke] + first + (strings.length > 1 ? `|${side(strings[1])}` : '') + '+';
+    const written = j.sides?.map(s => {
+      if (s.open) return `0${s.string}`;
+      const at = s.hui === '外' ? 'wai' : s.hui ?? '';
+      return (s.finger ? FINGER_KEYS[s.finger] : '') + at + (approach || (at && ',')) + s.string;
+    }).join('|');
+    core = harmonic + PINCH_KEYS[j.stroke] + (written ?? first + (strings.length > 1 ? `|${side(strings[1])}` : '')) + '+';
     approach = '';
   } else if (j.stroke || j.sound || strings.length) {
     // 掐起 and 罨 take the place of a stroke when they have a string of their own.

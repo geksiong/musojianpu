@@ -51,6 +51,14 @@ export type JianziActionName =
   | 'shang' | 'xia' | 'chuo' | 'zhu' | 'yin' | 'nao' | 'zhuang' | 'qiaqi' | 'jinfu' | 'tuifu' | 'yan' | 'daiqi'
   | 'fanqi' | 'fanzhi';
 
+/** One string of a 撮 that spells out both, as in 撮名十六｜三. */
+export interface JianziSide {
+  string: number;
+  open?: true;
+  finger?: JianziFinger;
+  hui?: string;
+}
+
 /** Guqin tablature for one note, as written. Anything left out carries over from earlier notes. */
 export interface Jianzi {
   text: string;
@@ -61,6 +69,11 @@ export interface Jianzi {
   stroke?: JianziStroke;
   /** 1-7; two for 撮, 历, 滚 and the like. */
   strings: number[];
+  /**
+   * Left and right side of a 撮 written with ｜. `finger` and `hui` above are then those of the last stopped string.
+   * Without this, a stopped 撮 is taken to have its first string open.
+   */
+  sides?: [JianziSide, JianziSide];
   /** Left-hand movements; `hui` is where a slide ends. */
   actions: { name: JianziActionName; hui?: string }[];
 }

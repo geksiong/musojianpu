@@ -1,4 +1,4 @@
-import { emptyJianzi, readJianziPart } from './jianzi.js';
+import { emptyJianzi, readJianziPart, spellOutPinch } from './jianzi.js';
 import { lookupDecoration, lookupNavigation } from './decorations.js';
 import type { Decoration } from './types.js';
 
@@ -231,7 +231,8 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
     for (const [part] of raw.matchAll(/"[^"]*"|'[^']*'|「[^」]*」|『[^』]*』|“[^”]*”|[^,，;；\s]+/g)) {
       const quoted = part.length > 1 && /^(["']).*\1$/.test(part);
       if (instrument === 'guqin' && !quoted && readJianziPart(part, emptyJianzi(''))) {
-        target.jianzi.push(part);
+        // The old notation always took the first string of a 撮 to be open.
+        target.jianzi.push(spellOutPinch(part)?.[0] ?? part);
         continue;
       }
       const known = quoted ? undefined : lookupDecoration(OLD_TAGS[part.toLowerCase()] ?? part);

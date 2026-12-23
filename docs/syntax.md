@@ -144,10 +144,21 @@ A token is written the way it is read aloud: how the string is held, the 徽, th
 | Held | `散` open, `泛` harmonic, or a finger: `大` `食` `中` `名` `跪` |
 | 徽 | `九`, `十三`, `七六` (7.6), `七半` (7.5), `外` |
 | Stroke | `勾` `剔` `抹` `挑` `打` `摘` `劈` `托` `历` `撮` `反撮` `轮` `滚` `拂` `锁` `拨` `如一` |
-| String | `一` to `七`; two for `撮一六`, `历七六` |
+| String | `一` to `七`; two for `散撮一六`, `历七六` |
 | Movements | `绰` `注` `吟` `猱` `撞` `上七六` `下九` `进复` `退复` `掐起` `带起` `罨` `泛起` `泛止` |
 
 Digits work too (`名7.6勾6`), and so does hyphenated pinyin (`ming-7.6-gou-6`).
+
+**撮 on an open and a stopped string.** Write both sides with a full-width `｜` between them, each where it should be drawn. A side with only a string number is open:
+
+| Written as | Means |
+|---|---|
+| `撮名十六｜三` | string 6 stopped at 徽 10, string 3 open |
+| `撮三｜名十六` | the same, with the open string on the left |
+| `撮大九七｜名十四` | both stopped |
+| `散撮一六`, `泛七撮一六` | both open, both harmonics at 徽 7 |
+
+`反撮` and `拨` work the same way. The last character of a side is always the string, so `名九四六` is string 6 at 徽 9.4. The short form `名十撮三六` still works, with a warning, because it does not say which string is stopped; the first one is taken to be open.
 
 **Pitch from 减字.** Write `x` for a note whose pitch should come from its 减字. It takes lengths, ties and markings like any other note, and prints as the jianpu digit:
 
@@ -162,7 +173,6 @@ q: 散勾一 散挑三 名九勾三,绰 勾四 上七六
 - A finger and 徽 carry over until they change, so `勾四` above is still 名九.
 - A token without a stroke, like `上七六`, moves on the string played last.
 - Between `泛起` and `泛止`, everything not marked `散` is a harmonic.
-- In a stopped `撮` the first string is open and the second one is stopped.
 - `I:strings` sets the tuning, lowest string first. Without it, the strings are tuned 正调 (C D F G A c d).
 
 The 减字-only views mark the end of a bar with 、 and the end of a line of music with 。, so with `M:none` you can use both to show phrases. Repeats and navigation signs become words such as 从「再作.
