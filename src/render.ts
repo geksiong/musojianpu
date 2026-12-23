@@ -3,10 +3,13 @@ import {
 } from './glyphs.js';
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import { toNumber } from './fraction.js';
+import { isShakuhachi, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
 import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
   Change, Decoration, EndBarline, Extension, GraceGroup, Header, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
 } from './types.js';
+
+const KANA_FONT = "'Noto Serif JP', 'Noto Serif CJK JP', 'Hiragino Mincho ProN', 'Yu Mincho', serif";
 
 export interface RenderOptions {
   /** Page width in SVG units; the height follows from the content. Default 800. */
@@ -29,7 +32,7 @@ export interface RenderOptions {
   view?: 'jianpu' | 'jianzi' | 'jianzi-vertical';
   /** Height of the columns in the `jianzi-vertical` view. Default 520. */
   columnHeight?: number;
-  /** Guqin 减字 under the notes. */
+  /** Guqin 减字 or shakuhachi fingerings under the notes. */
   showJianzi?: boolean;
   /**
    * URL of JianZiPu.ttf (included in this package), added to the SVG as a web font. Needed to see 减字 unless the page
@@ -168,6 +171,10 @@ class Renderer {
     }
   }
 
+  private get school() {
+    return schoolOf(this.score.header.settings.school);
+  }
+
   private fontFace(): string {
     const url = this.options.jianziFont;
     const alone = (this.options.view ?? 'jianpu') !== 'jianpu';
@@ -253,10 +260,11 @@ class Renderer {
   }
 
   private setup(s: Record<string, string>): string {
-    const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴' };
+    const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴', shakuhachi: '尺八' };
     const instrument = s.instrument && (names[s.instrument.toLowerCase()] ?? s.instrument);
     const strings = s.strings && (/^\d-\d$/.test(s.strings) ? `${s.strings}弦` : s.strings);
-    return [instrument, strings, s.flute, s.fingering].filter(Boolean).join(' · ');
+    const school = isShakuhachi(s.instrument) && s.school ? { kinko: '琴古流', tozan: '都山流' }[this.school] : undefined;
+    return [instrument, strings, s.flute, s.fingering, school].filter(Boolean).join(' · ');
   }
 
   private meter(meter: Meter | 'free', x: number, middle: number): { width: number; svg: string } {
@@ -341,6 +349,7 @@ class Renderer {
       if (extents.length) lanes.lyric = [Math.max(...extents.map(e => e[0])), Math.max(...extents.map(e => e[1]))];
     }
     if (this.options.showJianzi !== false && source.kind === 'note' && source.jianzi) lanes.jianzi = jianziGlyphs(source.jianzi).extent;
+    if (this.options.showJianzi !== false && source.kind === 'note' && source.shakuhachi) lanes.jianzi = shakuhachiGlyphs(source.shakuhachi, this.school).extent;
     const beam = source.kind === 'note' ? source.beam : undefined;
     return { lanes, stretch: Math.sqrt(toNumber(source.duration)), beam, event: source, measure };
   }
@@ -491,6 +500,16 @@ class Renderer {
           bodies.set(event.id, bodies.get(event.id)! + el('g', { class: 'mj-jianzi' }, el('title', {}, escapeXml(event.jianzi!.text)) + svg));
         }
         bottom = baseline + JIANZI_SIZE * 0.38;
+      }
+      const top = bottom + 6;
+      for (const { event, x } of events) {
+        if (event.kind !== 'note' || !event.shakuhachi) continue;
+        const { texts, height } = shakuhachiGlyphs(event.shakuhachi, this.school);
+        const svg = texts.map(t => text(round(x + t.x), round(top + t.y), t.text, {
+          size: t.size, color: t.accent ? this.accent : this.ink, font: KANA_FONT
+        })).join('');
+        bodies.set(event.id, bodies.get(event.id)! + el('g', { class: 'mj-fingering' }, el('title', {}, escapeXml(event.shakuhachi.text)) + svg));
+        bottom = Math.max(bottom, top + height + 4);
       }
     }
     if (this.options.showLyrics !== false && block.verses > 0 && events.some(i => i.event.kind === 'note' && i.event.lyrics.length)) {

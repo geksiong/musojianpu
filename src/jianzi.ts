@@ -247,10 +247,13 @@ export class JianziReader {
   }
 }
 
-/** Highest first, like a chord. */
-export const toPitches = (midi: number[], key: string): Pitch[] =>
+/** Middle 1 for a flute, between B♭3 and A4. */
+export const fluteTonic = (key: string) => (tonic(key) < 58 ? tonic(key) + 12 : tonic(key));
+
+/** Highest first, like a chord. `one` is the pitch of the digit 1 without dots. */
+export const toPitches = (midi: number[], key: string, one = tonic(key)): Pitch[] =>
   [...midi].sort((a, b) => b - a).map(m => {
-    const steps = m - tonic(key);
+    const steps = m - one;
     const [degree, accidental] = SPELLING[((steps % 12) + 12) % 12]!;
     const pitch: Pitch = { degree, octave: Math.floor(steps / 12) };
     if (accidental) pitch.accidental = accidental;

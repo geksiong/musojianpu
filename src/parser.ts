@@ -1,7 +1,8 @@
 import { DEFAULT_SHORTHANDS, lookupDecoration, lookupNavigation, suggestDecoration } from './decorations.js';
 import { add, compare, frac, mul, toNumber, type Fraction } from './fraction.js';
-import { emptyJianzi, JianziReader, openStrings, readJianziPart, spellOutPinch, toPitches } from './jianzi.js';
+import { emptyJianzi, fluteTonic, JianziReader, openStrings, readJianziPart, spellOutPinch, toPitches } from './jianzi.js';
 import { tokenizeLyrics } from './lyrics.js';
+import { emptyShakuhachi, isShakuhachi, lowestRo, readShakuhachiPart, schoolOf, ShakuhachiReader } from './shakuhachi.js';
 import type {
   Jianzi,
   Accidental, Annotation, Block, Change, Decoration, Diagnostic, EndBarline, Extension, GraceGroup, Hairpin,
@@ -583,13 +584,16 @@ class Parser {
     if (extra) this.report('warning', 'lyrics-overflow', `Verse ${verse + 1} has ${extra} more syllable(s) than notes`, source);
   }
 
-  // ---- Guqin tablature ----
+  // ---- Guqin tablature and shakuhachi fingerings ----
 
   private readonly jianziAt = new Map<Jianzi, SourceRange>();
 
   private jianzi(value: string, start: number, source: SourceRange) {
     const line = this.lastLine;
-    if (!line) return this.report('error', 'stray-jianzi', '减字 (q:) must follow a line of music', source);
+    if (!line) return this.report('error', 'stray-jianzi', 'A q: line must follow a line of music', source);
+    const { instrument, school } = this.header.settings;
+    const flute = isShakuhachi(instrument);
+    const what = flute ? 'fingerings' : '减字';
     const slots = soundingNotes(line);
     let slot = 0;
     let bar = 0;
@@ -602,14 +606,24 @@ class Parser {
         bar++;
         const target = slots.findIndex(s => s.bar >= bar);
         const next = target === -1 ? slots.length : target;
-        if (slot > next) this.report('warning', 'jianzi-overflow', `There are more 减字 than notes in bar ${bar} of this line`, at);
+        if (slot > next) this.report('warning', 'jianzi-overflow', `There are more ${what} than notes in bar ${bar} of this line`, at);
         slot = next;
         continue;
       }
       begun = true;
       const note = slots[slot++]?.note;
       if (!note) extra++;
-      else if (!/^[_*]$/.test(m[0])) {
+      else if (/^[_*]$/.test(m[0])) continue;
+      else if (flute) {
+        const fingering = emptyShakuhachi(m[0]);
+        const unknown = m[0].split(/[,，]/).filter(part => part && !readShakuhachiPart(part, fingering, schoolOf(school)));
+        if (unknown.length) {
+          const [name, example] = schoolOf(school) === 'tozan' ? ['Tozan', 'ロ, 甲ツ半 or ハ,ユリ'] : ['Kinko', 'ロ, 甲ツメ or リ,ユリ'];
+          this.report('error', 'bad-fingering', `Cannot read "${unknown.join(',')}" as a ${name} fingering; write e.g. ${example}`, at);
+        }
+        if (note.shakuhachi) this.report('warning', 'duplicate-jianzi', 'This note already has a fingering from another q: line', at);
+        note.shakuhachi = fingering;
+      } else {
         const jianzi = emptyJianzi(m[0]);
         const unknown = m[0].split(/[,，]/).filter(part => part && !readJianziPart(part, jianzi));
         if (unknown.length) {
@@ -621,14 +635,15 @@ class Parser {
         this.jianziAt.set(jianzi, at);
       }
     }
-    if (extra) this.report('warning', 'jianzi-overflow', `This line has ${extra} more 减字 than notes`, source);
+    if (extra) this.report('warning', 'jianzi-overflow', `This line has ${extra} more ${what} than notes`, source);
   }
 
-  /** Gives `x` notes their pitches. Waits for the whole score, because 减字 come after the music they belong to. */
+  /** Gives `x` notes their pitches. Waits for the whole score, because q: lines come after the music they belong to. */
   private resolveJianzi() {
     const { key: firstKey, settings } = this.header;
     for (const { id } of this.voices) {
       const reader = new JianziReader();
+      const flute = isShakuhachi(settings.instrument) ? new ShakuhachiReader(schoolOf(settings.school), lowestRo(settings.flute)) : undefined;
       const open = openStrings(settings.strings, firstKey);
       let key = firstKey;
       let tied: Note | undefined;
@@ -643,13 +658,16 @@ class Parser {
               `"${item.jianzi.text}" does not say which string is stopped. Write ${firstOpen} if it is the second one (assumed here), or ${secondOpen} if it is the first`,
               this.jianziAt.get(item.jianzi) ?? item.source);
           }
-          const sounding = item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
+          const blown = item.shakuhachi && flute?.read(item.shakuhachi);
+          const sounding = blown !== undefined ? toPitches([blown], key, fluteTonic(key))
+            : item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
           if (item.placeholder) {
-            item.pitches = sounding.length ? sounding : !item.jianzi && tied ? tied.pitches.map(p => ({ ...p })) : [];
+            item.pitches = sounding.length ? sounding : !item.jianzi && !item.shakuhachi && tied ? tied.pitches.map(p => ({ ...p })) : [];
             if (!item.pitches.length) {
               this.report('warning', 'unknown-pitch', item.jianzi
                 ? `"${item.jianzi.text}" does not say which string or 徽 to play`
-                : 'This x needs 减字 in a q: line to have a pitch', item.source);
+                : item.shakuhachi ? `"${item.shakuhachi.text}" does not name a fingering`
+                  : `This x needs ${flute ? 'a fingering' : '减字'} in a q: line to have a pitch`, item.source);
             }
           }
           if (tied && (tied.placeholder || item.placeholder) && tied.pitches.length && item.pitches.length &&

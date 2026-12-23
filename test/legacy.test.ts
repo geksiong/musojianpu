@@ -13,7 +13,8 @@ describe('convertLegacy', () => {
   const folder = new URL('./fixtures/legacy/', import.meta.url);
   it.each(readdirSync(folder))('converts %s', file => {
     const { text, problems } = convertLegacy(readFileSync(new URL(file, folder), 'utf8'));
-    expect(problems).toEqual([]);
+    // The old app played some shakuhachi signs at the wrong pitch, which is worth a remark.
+    expect(problems.filter(p => !p.message.includes('published fingering charts'))).toEqual([]);
     const score = parse(text);
     // The dizi and xiao pieces really do have bars of the wrong length.
     expect(score.diagnostics.filter(d => d.code !== 'bar-too-long')).toEqual([]);
@@ -51,8 +52,8 @@ describe('convertLegacy', () => {
     expect(messages('1 3(5_6_)')).toContain('the 3 is missing');
     expect(messages('1 8 2')).toContain('"8"');
     const shakuhachi = convertLegacy('@instrument: shakuhachi\n5{ロ} {ツ}');
-    expect(shakuhachi.text).toContain('"^ロ"5');
-    expect(shakuhachi.problems.map(p => p.severity)).toEqual(['warning', 'error']);
+    expect(shakuhachi.text).toContain('5 x |\nq: ロ ツ');
+    expect(shakuhachi.problems).toEqual([]);
   });
   it.each([
     ['| 5,{散勾一,mp} {名九勾三,绰,吟}_ - | <5, 5>{散撮一六} 0 1 |', '| !mp!5, x/ - | [5,5] 0 1 |\nq: 散勾一 名九勾三,绰,吟 | 散撮一六 _'],

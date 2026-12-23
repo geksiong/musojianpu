@@ -1,0 +1,20 @@
+@title: 空谷吹禅 · 本曲習作
+@subtitle: Shakuhachi Honkyoku Etude · 散拍自由律 · 神如道風傍注 (Kinko / Tozan / Dual)
+@composer: MusoJianpu 示范谱 (神如道風記譜)
+@instrument: shakuhachi
+@flute: 1.8尺 (D)
+@school: kinko
+@key: 1=F
+@time: free
+@tempo: 46
+@expression: 散拍・静寂に Freely, contemplative
+
+S: 一、一音成仏 (Opening Breath · Ro & Meri Bloom)
+| {ロ,萎し,長,p,"静かに息を澄ませて"} - {ロ,ムラ息,コミ,"ムラ息から次第に澄む"} {ツ中メ,スリ上} {ツ,ユリ,長,mp} {レ,当り} {ツ,メリ込み,息} |
+| {レ,萎し,長,"風のように"} {ウ,ユリ,"深くメリ込む"} {ツ,落とし,長,"次第に弱く消えるように"} {間} |
+
+S: 二、甲音遠響 (Upper Kan Resonance & Korokoro)
+| {甲ロ,当り,mf,"澄んだ響きで"} {甲ツ,ユリ,長} {甲レ,反り} {甲チ,長,"遠く響かせる"} {甲レ,擦り下げ} {甲ツ,メリ込み,息} |
+| {チ,当り,mp} {リ,ユリ,長} {チ,コロコロ,"柔らかく転がす"} {レ,擦り下げ} {ツ,ユリ,dim} {ロ,メリ込み,長長,p,"余韻を聴く"} |]
+
+T: 本曲記譜说明：采用散拍（@time: free）与一尺八寸管（1.8尺，筒音ロ=D4，1=F 对应 ロ=6, ツ=1 レ=2 チ=3 リ/ハ=5）；可在顶部工具栏一键切换「双行 Jianpu+指法 / 琴古流縦譜 / 都山流縦譜」，支持神如道式傍注（"..." 或 jin:...）、萎し、ムラ息、ユリ、コロコロ与メリ込み。

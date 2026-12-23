@@ -1,0 +1,23 @@
+T:空谷吹禅 · 本曲習作
+T:Shakuhachi Honkyoku Etude · 散拍自由律 · 神如道風傍注 (Kinko / Tozan / Dual)
+C:MusoJianpu 示范谱 (神如道風記譜)
+I:instrument shakuhachi
+I:flute 1.8尺 (D)
+I:school kinko
+K:F
+M:none
+Q:"散拍・静寂に Freely, contemplative" 46
+
+P:一、一音成仏 (Opening Breath · Ro & Meri Bloom)
+| "^静かに息を澄ませて"!p!x- - "^ムラ息から次第に澄む"x x !mp!x- x !breath!x |
+q: ロ,萎し ロ,ムラ息,コミ ツ中メ,スリ上 ツ,ユリ レ,当り ツ,メリ込み
+| "^風のように"x- "^深くメリ込む"x "^次第に弱く消えるように"x- 0 |
+q: レ,萎し ウ,ユリ ツ,落とし
+
+P:二、甲音遠響 (Upper Kan Resonance & Korokoro)
+| "^澄んだ響きで"!mf!x x- x "^遠く響かせる"x- x !breath!x |
+q: 甲ロ,当り ツ,ユリ レ,反り チ レ,擦り下げ ツ,メリ込み
+| !mp!x x- "^柔らかく転がす"x x !dim!x "^余韻を聴く"!p!x-- |]
+q: 乙チ,当り リ,ユリ チ,コロコロ レ,擦り下げ ツ,ユリ ロ,メリ込み
+
+N:记谱说明：散拍（M:none），音符写作 x，音高由 q: 行的运指算出。ロ=D4（1.8尺管）。

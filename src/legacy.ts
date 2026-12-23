@@ -1,5 +1,6 @@
 import { emptyJianzi, readJianziPart, spellOutPinch } from './jianzi.js';
 import { lookupDecoration, lookupNavigation } from './decorations.js';
+import { emptyShakuhachi, readShakuhachiPart, schoolOf, type School } from './shakuhachi.js';
 import type { Decoration } from './types.js';
 
 export interface LegacyProblem {
@@ -63,12 +64,7 @@ export function convertLegacy(source: string): LegacyConversion {
     return true;
   });
   const instrument = INSTRUMENTS.find(([re]) => re.test((header.instrument ?? '').toLowerCase()))?.[1] ?? 'erhu';
-  if (instrument === 'shakuhachi') {
-    problems.push({
-      severity: 'warning', line: headerAt + 1,
-      message: `${instrument} fingering symbols are not supported yet; they were kept as plain text above the notes`
-    });
-  }
+  const blown: Blown = { school: schoolOf(header.school), register: 'otsu', repitched: new Set() };
 
   const output: string[] = [];
   let bodyStarted = false;
@@ -98,7 +94,7 @@ export function convertLegacy(source: string): LegacyConversion {
       output.push(`${/s/i.test(letter!) ? 'P' : 'N'}:${escapeField(value)}`);
       return;
     }
-    const music = convertMusic(line, instrument, warn);
+    const music = convertMusic(line, instrument, warn, blown);
     if (music) {
       output.push(music);
       hasMusicForLyrics = true;
@@ -179,10 +175,24 @@ interface Token {
   tags: Decoration[];
   jianzi: string[];
   text: string[];
+  /** Extra beats of a shakuhachi 長, written as dashes. */
+  hold?: number;
+  /** A shakuhachi 間. */
+  silence?: boolean;
   isNote: boolean;
 }
 
-function convertMusic(line: string, instrument: string, warn: (message: string, severity?: LegacyProblem['severity']) => void): string {
+/** State that shakuhachi fingerings carry from line to line. */
+interface Blown {
+  school: School;
+  register: 'otsu' | 'kan' | 'daikan';
+  /** Signs already reported as sounding different now. */
+  repitched: Set<string>;
+}
+
+function convertMusic(
+  line: string, instrument: string, warn: (message: string, severity?: LegacyProblem['severity']) => void, blown: Blown
+): string {
   const symbolic = instrument === 'guqin' || instrument === 'shakuhachi';
   const out: (string | Token)[] = [];
   const brackets: ('slur' | 'tuplet' | 'hairpin')[] = [];
@@ -235,6 +245,27 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
         target.jianzi.push(spellOutPinch(part)?.[0] ?? part);
         continue;
       }
+      if (instrument === 'shakuhachi' && !quoted) {
+        const hold = /^(長|long)$/i.test(part) ? 1 : /^(長長|極長|xlong|verylong)$/i.test(part) ? 2 : 0;
+        if (hold) {
+          target.hold = hold;
+          continue;
+        }
+        if (/^(間|ma)$/i.test(part)) {
+          target.silence = true;
+          continue;
+        }
+        if (/^(息|息継ぎ|∨|v)$/i.test(part)) {
+          target.tags.push(lookupDecoration('breath')!);
+          continue;
+        }
+        const fingering = shakuhachiToken(part, blown, warn);
+        if (fingering) {
+          if (fingering.name) target.jianzi.unshift(fingering.text);
+          else target.jianzi.push(fingering.text);
+          continue;
+        }
+      }
       const known = quoted ? undefined : lookupDecoration(OLD_TAGS[part.toLowerCase()] ?? part);
       if (!known) {
         custom.push(quoted ? part.slice(1, -1) : part);
@@ -255,6 +286,7 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
       token.tags = pendingTags.tags;
       token.text = pendingTags.text;
       token.jianzi = pendingTags.jianzi;
+      token.hold = pendingTags.hold;
       pendingTags = undefined;
     }
     let m: RegExpMatchArray | null;
@@ -268,6 +300,7 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
     }
     if (tie && token.body[0] !== '0') token.body += '~';
     place(token);
+    for (let n = token.isNote ? token.hold ?? 0 : 0; n > 0; n--) place(newToken('-', false));
   };
 
   const closeHairpin = () => {
@@ -359,6 +392,15 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
       i += m[0].length;
       const probe = newToken('', false);
       readTags(m[1]!, probe);
+      if (probe.silence && !/^[#b=1-7<]/.test(line.slice(i))) {
+        if (line[i] !== '0') place(newToken('0', true));
+        continue;
+      }
+      if (instrument === 'shakuhachi' && !probe.jianzi.length && !probe.text.length && lastNote && /^\s*(?:\||$)/.test(line.slice(i))) {
+        // {息} on its own at the end of a bar: a breath after the note before it.
+        lastNote.tags.push(...probe.tags);
+        continue;
+      }
       if (probe.jianzi.length && !/^[#b=0-7<]/.test(line.slice(i))) {
         const m = line.slice(i).match(/^([_/]*)(\.*)(~?)/)!;
         i += m[0].length;
@@ -417,7 +459,7 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
   for (const t of out) {
     if (typeof t === 'string' || !t.jianzi.length || (t.isNote && t.body[0] !== '0')) continue;
     t.text.push(...t.jianzi.splice(0));
-    warn('减字 on a rest or dash were kept as plain text, because q: lines only line up with notes');
+    warn(`${instrument === 'shakuhachi' ? 'Fingerings' : '减字'} on a rest or dash were kept as plain text, because q: lines only line up with notes`);
   }
   // Bars used to end with the line; now an open bar would run on into the next one.
   if (barHasEvents) out.push(' |');
@@ -432,6 +474,31 @@ function convertMusic(line: string, instrument: string, warn: (message: string, 
   });
   if (row.at(-1) === '|') row.pop();
   return `${music}\nq: ${row.join(' ')}`;
+}
+
+/** The old notation marked every note in 甲, and named a few fingerings differently. */
+function shakuhachiToken(raw: string, blown: Blown, warn: (message: string) => void): { text: string; name: boolean } | undefined {
+  const { school } = blown;
+  const other = school === 'tozan' ? raw.replace('リ', 'ハ') : raw.replace('ピ', '五ヒ');
+  for (const text of [raw, other, raw.replace(/^(?:大甲)?タ$/, '大甲ツ')]) {
+    const s = emptyShakuhachi(text);
+    if (!readShakuhachiPart(text, s, school)) continue;
+    if (!s.name) return { text, name: false };
+    const register = s.register ?? 'otsu';
+    // These say which register they are in.
+    const implied = s.name === 'リ' ? 'otsu' : s.name === 'ピ' || (s.name === 'ヒ' && school === 'kinko') ? 'kan' : undefined;
+    const needed = s.register || !implied ? register !== (implied ?? blown.register) : false;
+    blown.register = s.register || !implied ? register : implied;
+    const sounds = s.name + (s.mark ?? '');
+    const changed = school === 'kinko' ? /^(?:[ウルイヒ]|[ツリハ]meri$|ツdaimeri$)/.test(sounds) : /^[ウルイヒ]|^ツdaimeri$/.test(sounds);
+    if (changed && !blown.repitched.has(sounds)) {
+      blown.repitched.add(sounds);
+      warn(`"${raw}" had the wrong pitch in the old app; it now sounds as in published fingering charts`);
+    }
+    const bare = text.replace(/^(?:大甲|甲|乙|(?:sh[:：])?(?:daikan|kan|otsu)[-_])/, '');
+    return { text: (needed ? { otsu: '乙', kan: '甲', daikan: '大甲' }[register] : '') + bare, name: true };
+  }
+  return undefined;
 }
 
 function navigation(raw: string): string | undefined {

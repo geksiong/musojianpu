@@ -78,6 +78,23 @@ export interface Jianzi {
   actions: { name: JianziActionName; hui?: string }[];
 }
 
+export type ShakuhachiRegister = 'otsu' | 'kan' | 'daikan';
+/** `half` is the 半音 of 都山流, written as a smaller sign. */
+export type ShakuhachiMark = 'meri' | 'chumeri' | 'daimeri' | 'kari' | 'half';
+export type ShakuhachiTechnique =
+  | 'atari' | 'uchi' | 'oshi' | 'kiri' | 'yuri' | 'yokoyuri' | 'tateyuri' | 'mawashi' | 'korokoro' | 'karakara' | 'komi' | 'muraiki'
+  | 'tamane' | 'suri' | 'nayashi' | 'suriage' | 'surisage' | 'merikomi' | 'sori' | 'otoshi';
+
+/** Shakuhachi fingering for one note, as written. The register carries over from earlier notes. */
+export interface Shakuhachi {
+  text: string;
+  /** Kana, after the numbers of the holes if it has any: "ツ", "五ヒ". */
+  name?: string;
+  register?: ShakuhachiRegister;
+  mark?: ShakuhachiMark;
+  techniques: ShakuhachiTechnique[];
+}
+
 interface EventBase {
   id: string;
   source: SourceRange;
@@ -91,9 +108,10 @@ export interface Note extends EventBase {
   kind: 'note';
   /** Highest first. Empty for a rest, more than one for a chord. */
   pitches: Pitch[];
-  /** Written as `x`: the pitches come from the 减字, and are empty if those don't settle them. */
+  /** Written as `x`: the pitches come from the `q:` line, and are empty if that doesn't settle them. */
   placeholder?: true;
   jianzi?: Jianzi;
+  shakuhachi?: Shakuhachi;
   underlines: number;
   dots: number;
   /** Tied to the next note. */

@@ -16,6 +16,8 @@ Each note is a `<g class="mj-event">` with `data-id`, `data-start` and `data-end
 
 For guqin, `view: 'jianzi'` draws the 减字 alone in rows, and `view: 'jianzi-vertical'` in ruled columns from right to left. Both leave out rhythm, dynamics and lyrics.
 
+Shakuhachi fingerings of the Kinko and Tozan schools are drawn under the jianpu; there is no traditional vertical view for them yet.
+
 减字 are drawn with the JianZiPu font, which is not part of the JavaScript. The package has it at `musojianpu/fonts/JianZiPu.ttf`. Either load it in your page under the name `JianZiPu`, or pass its URL as the `jianziFont` option to `render`. With a `data:` URL the SVG works on its own, about 750 KB larger. The font is by Nancy Yi Liang / Nellodee LLC, under the SIL Open Font License (`fonts/JianZiPu-OFL.txt`).
 
 `convertLegacy(oldText)` translates scores from musobuddy's original notation. It returns `{ text, problems }`; a problem marked `error` means some music could not be carried over.

@@ -177,6 +177,42 @@ q: 散勾一 散挑三 名九勾三,绰 勾四 上七六
 
 The 减字-only views mark the end of a bar with 、 and the end of a line of music with 。, so with `M:none` you can use both to show phrases. Repeats and navigation signs become words such as 从「再作.
 
+## Shakuhachi fingerings
+
+With `I:instrument shakuhachi`, the `q:` line holds fingerings instead. They line up in the same way, and `x` notes take their pitch from them.
+
+```jianpu
+I:instrument shakuhachi
+I:flute 1.8尺 (D)
+I:school kinko
+K:F
+M:none
+x- x x x | x x x- |
+q: ロ,ナヤシ ツメ レ ウ | 甲ロ ツ,ユリ 乙ロ
+```
+
+A token is the register, the kana and メリ or カリ, with techniques after commas.
+
+| Part | Written as |
+|---|---|
+| Register | `乙` `甲` `大甲`; holds until the next one. A score starts in 乙 |
+| Kinko names | `ロ` `ツ` `レ` `ウ` `チ` `リ` `ヒ` `ハ` `イ` `ル` `ア`, and numbered ones such as `五のヒ` `三のハ` |
+| Tozan names | `ロ` `ツ` `レ` `チ` `ハ` `ピ` `タ` `四` `ウ` `ル` `ヒ` `イ` `ラ` |
+| Techniques | `ユリ` `横ユリ` `縦ユリ` `回ユリ` `ナヤシ` `スリ上` `スリ下` `メリ込` `ソリ` `オトシ` `当り` `打ち` `押し` `切り` `コロコロ` `カラカラ` `コミ` `ムラ息` `玉音` `スリ` |
+
+Romaji works too (`kan-tsu-meri`, `yuri`).
+
+**The schools use メ differently,** so set `I:school kinko` (the default) or `I:school tozan`. On a 1.8 flute:
+
+| Sounds | Kinko | Tozan |
+|---|---|---|
+| E♭ | `ツメ` | `ツ半` (半音, drawn as a small ツ) |
+| E | `ツ中` | `ツメ` |
+| B♭ | `リメ` | `ハ半` |
+| B | `リ中` | `ハメ` |
+
+`大メ` goes lowest and `カ` raises by a semitone. `I:flute` sets the length, and with it the pitch of everything: `1.8尺`, `二尺一寸`. Pitches follow published charts (Koga for Kinko, Neptune for Tozan); 大甲 fingerings vary from flute to flute.
+
 ## Voices
 
 ```jianpu
