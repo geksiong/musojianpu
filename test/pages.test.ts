@@ -8,6 +8,7 @@ const example = (name: string) => {
   const music = text.split('\n').slice(text.split('\n').findIndex(l => /^P:/.test(l)));
   return parse(`${text}\n${Array(6).fill(music.join('\n')).join('\n')}`);
 };
+const viewHeight = (svg: string) => +svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)![1]!;
 const height = (svg: string) => +svg.match(/^<svg[^>]* height="([\d.]+)"/)![1]!;
 /** Lowest and highest point of the frames in the vertical views, on the page. */
 const frames = (svg: string) => {
@@ -32,7 +33,7 @@ describe('renderPages', () => {
         expect(p).not.toMatch(/NaN|undefined/);
         for (const [top, bottom] of frames(p)) {
           expect(top).toBeGreaterThanOrEqual(31.9);
-          expect(bottom).toBeLessThanOrEqual(height(p) - 31.9);
+          expect(bottom).toBeLessThanOrEqual(viewHeight(p) - 31.9);
         }
       });
     }
@@ -56,5 +57,40 @@ describe('renderPages', () => {
     const score = parse('I:instrument guqin\nK:F\n' + 'x x x x |\nq: 散勾一 散勾二 散勾三 散勾四\n'.repeat(66) + 'N:注');
     const pages = renderPages(score, { view: 'jianzi-vertical' });
     expect(pages.at(-1)).toContain('mj-event');
+  });
+  it('pulls back a last page with little on it', () => {
+    const jasmine = parse(readFileSync(new URL('../examples/jasmine.jianpu', import.meta.url), 'utf8'));
+    const loose = renderPages(jasmine, { tighten: false });
+    const [page, ...more] = renderPages(jasmine);
+    expect(loose).toHaveLength(2);
+    expect(more).toHaveLength(0);
+    expect(ids(page!)).toEqual(loose.flatMap(ids));
+    expect(height(page!)).toBeCloseTo(height(loose[0]!), 0);
+    expect(viewHeight(page!) / height(page!)).toBeLessThan(1 / 0.87);
+  });
+  it('is only smaller when that saves a page', () => {
+    const line = '1 2 3 4 | 1 2 3 4 | 1 2 3 4 | 1 2 3 4 |\n';
+    let saved = 0;
+    for (let lines = 1; lines < 60; lines++) {
+      const score = parse('K:C\n' + line.repeat(lines));
+      const loose = renderPages(score, { tighten: false });
+      const pages = renderPages(score);
+      const isSmaller = viewHeight(pages[0]!) > height(pages[0]!) * 1.01;
+      expect(pages.length).toBe(loose.length - (isSmaller ? 1 : 0));
+      if (isSmaller) saved++;
+    }
+    expect(saved).toBeGreaterThan(3);
+  });
+  it('pulls back a last frame with a column or two in it', () => {
+    let saved = 0;
+    for (let lines = 20; lines < 90; lines++) {
+      const score = parse('I:instrument guqin\nK:F\n' + 'x x x x |\nq: 散勾一 散勾二 散勾三 散勾四\n'.repeat(lines));
+      const loose = renderPages(score, { view: 'jianzi-vertical', tighten: false });
+      const pages = renderPages(score, { view: 'jianzi-vertical' });
+      expect(pages.flatMap(ids)).toEqual(loose.flatMap(ids));
+      expect(pages.length).toBeLessThanOrEqual(loose.length);
+      if (pages.length < loose.length) saved++;
+    }
+    expect(saved).toBeGreaterThan(3);
   });
 });

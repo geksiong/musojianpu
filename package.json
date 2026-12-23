@@ -1,6 +1,6 @@
 {
   "name": "musojianpu",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Jianpu (numbered notation) text format, parser and SVG renderer",
   "type": "module",

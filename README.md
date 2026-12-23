@@ -14,7 +14,7 @@ const svg = render(score, { width: 800 });  // an SVG document as a string
 
 Each note is a `<g class="mj-event">` with `data-id`, `data-start` and `data-end`, the last two being offsets into the source text. Use them for click handling, selection and playback highlighting. See `RenderOptions` for colours and what to show.
 
-`renderPages(score, options)` returns an array of SVG documents for printing, one per page. Pages end between lines of music. `pageHeight` defaults to the proportions of A4.
+`renderPages(score, options)` returns an array of SVG documents for printing, one per page. Pages end between lines of music. `pageHeight` defaults to the proportions of A4. If the last page has little on it, everything is drawn up to 12% smaller to save that page; `tighten: false` turns this off.
 
 For guqin, `view: 'jianzi'` draws the 减字 alone in rows, and `view: 'jianzi-vertical'` in ruled columns from right to left. Both leave out rhythm, dynamics and lyrics.
 

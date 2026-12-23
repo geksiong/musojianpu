@@ -13,6 +13,8 @@ export interface Strip {
   height: number;
   /** Space above, which a new page does not need. */
   gap?: number;
+  /** Height of the part of it that is empty, if its columns were spread evenly. */
+  unused?: number;
 }
 
 /** Something of a fixed height, drawn around the middle of a column. */
@@ -104,7 +106,7 @@ export class Columns {
           at += p.height;
         }
       });
-      strips.push({ svg: el('g', { class: 'mj-system' }, frame), height: columnHeight + FRAME_EDGE, gap });
+      strips.push({ svg: el('g', { class: 'mj-system' }, frame), height: columnHeight + FRAME_EDGE, gap, unused: columnHeight * Math.max(0, 1 - (columns.length - from) / perFrame) });
       y += columnHeight + FRAME_EDGE;
     }
     return strips;

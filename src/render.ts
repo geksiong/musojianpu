@@ -52,6 +52,8 @@ export interface PageOptions extends RenderOptions {
   pageHeight?: number;
   /** "2 / 3" at the foot of the page, if there is more than one. */
   showPageNumbers?: boolean;
+  /** Draw everything up to 12% smaller if that saves a last page with little on it. Default true. */
+  tighten?: boolean;
 }
 
 type Playable = Note | Extension;
@@ -117,7 +119,17 @@ export function render(score: Score, options: RenderOptions = {}): string {
  * heading stays with the music after it. In the vertical views the columns are made to fill the page.
  */
 export function renderPages(score: Score, options: PageOptions = {}): string[] {
-  return new Renderer(score, options).pages(options);
+  const { width = 800, pageHeight = Math.max(200, width) * Math.SQRT2, tighten = true } = options;
+  const at = (scale: number) =>
+    new Renderer(score, { ...options, width: Math.max(200, width) / scale }, scale).pages({ ...options, pageHeight: pageHeight / scale });
+  const normal = at(1);
+  if (tighten && normal.pages.length > 1 && normal.lastPage < 0.3) {
+    for (const scale of [0.97, 0.94, 0.91, 0.88]) {
+      const { pages } = at(scale);
+      if (pages.length < normal.pages.length) return pages;
+    }
+  }
+  return normal.pages;
 }
 
 /** Where a page may end. */
@@ -127,6 +139,7 @@ interface Break {
   top: number;
   /** Space above that is left out between pages. */
   gap: number;
+  unused: number;
   /** Must not be the last thing on a page. */
   heading: boolean;
   text: boolean;
@@ -147,7 +160,8 @@ class Renderer {
   private order = new Map<string, { voice: string; index: number }>();
   private ties: (Span & { voice: string })[] = [];
 
-  constructor(private score: Score, private options: RenderOptions) {
+  /** `scale` shrinks the finished drawing; `options` are in units of the drawing. */
+  constructor(private score: Score, private options: RenderOptions, private scale = 1) {
     this.width = Math.max(200, options.width ?? 800);
     this.margin = Math.min(options.margin ?? 32, this.width / 4);
     this.y = this.margin;
@@ -171,7 +185,8 @@ class Renderer {
     return this.document(Math.ceil(this.y + this.margin), this.out.join('\n'));
   }
 
-  pages({ pageHeight = this.width * Math.SQRT2, showPageNumbers = true, columnHeight = 520 }: PageOptions): string[] {
+  /** `lastPage` tells how full the last page is, from 0 to 1. */
+  pages({ pageHeight = this.width * Math.SQRT2, showPageNumbers = true, columnHeight = 520 }: PageOptions): { pages: string[]; lastPage: number } {
     const foot = showPageNumbers ? Math.max(this.margin, FOOTER) : this.margin;
     const room = Math.max(200, pageHeight - this.margin - foot);
     // As many frames of about the wanted height as fill the page.
@@ -192,13 +207,16 @@ class Renderer {
       const tighter = fill(room - height);
       pages = tighter.length < pages.length ? tighter : fill(room);
     }
-    return pages.map(({ from, to, top, bottom }, i) => {
+    const drawn = pages.map(({ from, to, top, bottom }, i) => {
       const scale = Math.min(1, room / (bottom - top));
       const move = `translate(${round((this.width * (1 - scale)) / 2)} ${round(this.margin - top * scale)})${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}`;
       const number = showPageNumbers && pages.length > 1
         ? text(this.width / 2, pageHeight - foot / 2 + 4, `${i + 1} / ${pages.length}`, { size: 11, anchor: 'middle', color: this.ink }) : '';
       return this.document(round(pageHeight), el('g', { transform: move }, this.out.slice(from, to).join('\n')) + number);
     });
+    const { top, bottom, breaks } = pages.at(-1)!;
+    const unused = breaks.reduce((sum, b) => sum + b.unused, 0);
+    return { pages: drawn, lastPage: (bottom - top - unused) / room };
   }
 
   private paginate(room: number) {
@@ -221,14 +239,14 @@ class Renderer {
     return pages.length ? pages : [{ from: 0, to: end.from, top: this.margin, bottom: Math.max(end.top, this.margin + 1), breaks: [] }];
   }
 
-  private breakable({ heading = false, text = false, gap = 0 } = {}) {
+  private breakable({ heading = false, text = false, gap = 0, unused = 0 } = {}) {
     this.y += gap;
-    this.breaks.push({ from: this.out.length, top: this.y, gap, heading, text });
+    this.breaks.push({ from: this.out.length, top: this.y, gap, unused, heading, text });
   }
 
   private strips(strips: Strip[]) {
-    for (const { svg, height, gap } of strips) {
-      this.breakable({ gap });
+    for (const { svg, height, gap, unused } of strips) {
+      this.breakable({ gap, unused });
       this.out.push(svg);
       this.y += height;
     }
@@ -238,7 +256,7 @@ class Renderer {
     const background = this.options.background
       ? el('rect', { width: this.width, height, fill: this.options.background }) : '';
     return el('svg', {
-      xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
+      xmlns: 'http://www.w3.org/2000/svg', width: round(this.width * this.scale), height: round(height * this.scale), viewBox: `0 0 ${round(this.width)} ${height}`
     }, this.fontFace() + background + content);
   }
 
