@@ -230,6 +230,16 @@ M:2/4
 [V:2] [135] 0 | [135] - |
 ```
 
+Voices are drawn one above the other in each system, with the beats lined up. They are matched by bar number, so every voice needs the same number of bars. You can write them in turns, as above, or one whole voice after the other.
+
+- Systems end where the first voice's lines end.
+- A voice with no music in a system is left out of it. Write rests to keep it there.
+- Key and tempo changes, endings and signs such as D.C. are written in every voice they apply to, but shown once if they are the same.
+- A repeat sign or double bar in one voice is drawn in all of them.
+- A heading (`P:`) goes before the bar that follows it, and a remark (`N:`) after the bar before it. Headings repeated for each voice are shown once.
+- Bar lines run through all voices, except below a voice with lyrics and between the two hands of a guzheng (`I:instrument guzheng`).
+- The 减字-only and shakuhachi views show the voices one after the other.
+
 ## Differences from ABC
 
 | Topic | Here | Why |

@@ -3,6 +3,7 @@ import {
 } from './glyphs.js';
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import { toNumber } from './fraction.js';
+import { bracket, isTwoHanded, lineUp, type Bar, type Column } from './voices.js';
 import { isShakuhachi, KANA_FONT, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
 import { FRAME_EDGE, FRAME_GAP, type Strip } from './columns.js';
 import { ShakuhachiView } from './shakuhachi-view.js';
@@ -77,6 +78,9 @@ const TEXT_DYNAMICS: Record<string, string> = { cresc: 'cresc.', dim: 'dim.', ri
 type Lane = 'note' | 'mark' | 'low' | 'jianzi' | 'lyric';
 const GAPS: Record<Lane, number> = { note: 11, mark: 4, low: 5, jianzi: 4, lyric: 5 };
 const BEAM_GAP = 5;
+const VOICE_GAP = 10;
+/** For the bracket that joins voices, clear of curves that come in from the last system. */
+const BRACKET_ROOM = 24;
 type Extent = [left: number, right: number];
 
 interface Item {
@@ -285,6 +289,7 @@ class Renderer {
 
   private jianpu(showHeader: boolean) {
     if (showHeader) this.header(this.score.header);
+    if (new Set(this.score.blocks.map(b => (b.kind === 'music' ? b.voice : undefined)).filter(Boolean)).size > 1) return this.together();
     let previousVoice: string | undefined;
     for (const block of this.score.blocks) {
       if (block.kind === 'music') {
@@ -428,6 +433,120 @@ class Renderer {
     }
   }
 
+  /** Several voices, one above the other in each system. */
+  private together() {
+    const { voices, parts } = lineUp(this.score);
+    const markings = this.options.showMarkings !== false;
+    const lyrics = this.options.showLyrics !== false;
+    const names = voices.map(v => (v.name ? wrapText(v.name, 12, 96) : []));
+    const nameWidth = Math.max(0, ...names.flat().map(n => textWidth(n, 12)));
+    let shown = '';
+    for (const part of parts) {
+      if (part.kind !== 'bars') {
+        this.paragraph(part.text, part.kind === 'section' ? 15 : 12, part.kind === 'section');
+        continue;
+      }
+      const { bars } = part;
+      let from = 0;
+      while (from < bars.length) {
+        // Voices that have nothing here are left out of the system.
+        const present = (to: number) => {
+          const used = voices.flatMap((_, v) => (bars.slice(from, to).some(b => b.measures[v]!.items.length) ? [v] : []));
+          return used.length ? used : [0];
+        };
+        const attempt = (to: number) => {
+          const used = present(to);
+          const indent = BRACKET_ROOM + (nameWidth && used.join() !== shown ? nameWidth + 8 : 0);
+          return { to, used, indent, ...this.placeTogether(bars.slice(from, to), used, markings, lyrics) };
+        };
+        let fit = attempt(from + 1);
+        while (fit.to < bars.length) {
+          const wider = attempt(fit.to + 1);
+          if (wider.width > this.inner - wider.indent) break;
+          fit = wider;
+        }
+        const { used, indent, columns, width, to } = fit;
+        const room = this.inner - indent;
+        const right = this.spread(columns, columns.map(c => c.stretch), width, from > 0 && to === bars.length, room);
+        const number = bars[from]!.measures[0]!.number;
+        let top = 0;
+        let y = 0;
+        let svg = '';
+        const origins: number[] = [];
+        const drawn = used.map((v, i) => {
+          const items = columns.flatMap(c => (c.items[i] ? [{ ...c.items[i]!, x: c.x }] : []));
+          return this.voice(voices[v]!, items, right, i === 0 && number > 1 ? number : undefined, true);
+        });
+        drawn.forEach((d, i) => {
+          if (i) y += drawn[i - 1]!.bottom + VOICE_GAP - d.top;
+          else top = d.top;
+          origins.push(y);
+          svg += el('g', { class: 'mj-voice', transform: i ? `translate(0 ${round(y)})` : undefined }, d.svg);
+        });
+        const twoHanded = isTwoHanded(this.score.header.settings.instrument);
+        used.slice(1).forEach((_, i) => {
+          // Lines through all parts would cut through lyrics; the two hands of a guzheng have their own as well.
+          if (twoHanded || (lyrics && voices[used[i]!]!.verses)) return;
+          for (const c of columns) if (c.bar) svg += this.barline(c.bar, c.x, origins[i]! + BAR_BOTTOM, origins[i + 1]! + BAR_TOP);
+        });
+        const last = origins.at(-1)!;
+        if (used.length > 1) svg += bracket(-BRACKET_ROOM + 3, BAR_TOP - 3, last + BAR_BOTTOM + 3, this.ink);
+        if (indent > BRACKET_ROOM) {
+          used.forEach((v, i) => names[v]!.forEach((n, l) => {
+            svg += text(-BRACKET_ROOM - 4, origins[i]! + 5 + (l - (names[v]!.length - 1) / 2) * 15, n, { size: 12, anchor: 'end', color: this.ink });
+          }));
+        }
+        shown = used.join();
+        this.putSystem(svg, top, last + drawn.at(-1)!.bottom, Math.min(1, room / width), indent);
+        from = to;
+      }
+    }
+  }
+
+  /** Notes that sound together share a column, which is as far from the last one as the fullest voice needs. */
+  private placeTogether(bars: Bar[], used: number[], markings: boolean, lyrics: boolean) {
+    const columns: (Column & { x: number; items: (Item | undefined)[] })[] = [];
+    const ends = used.map((): Partial<Record<Lane, number>> => ({}));
+    const previous: (Item | undefined)[] = used.map(() => undefined);
+    let last: (typeof columns)[number] | undefined;
+    bars.forEach((bar, b) => {
+      const after = bars[b + 1];
+      const list: Column[] = [
+        ...(b === 0 && bar.start ? [{ stretch: 0, bar: { start: bar.start } }] : []), ...bar.columns,
+        ...(bar.end || after?.start ? [{ stretch: 0, bar: { end: bar.end, start: after?.start } }] : [])
+      ];
+      for (const column of list) {
+        const items = used.map(v => {
+          const measure = bar.measures[v]!;
+          if (column.bar) return barItem(measure, column.bar);
+          const source = column.sources?.[v];
+          return source && this.item(source, measure, markings, lyrics);
+        });
+        let x = last ? last.x + (last.sources && column.sources ? 5 : 0) : 0;
+        items.forEach((item, i) => {
+          if (!item) return;
+          const joined = item.beam !== undefined && item.beam === previous[i]?.beam;
+          for (const [lane, [left]] of Object.entries(item.lanes) as [Lane, Extent][]) {
+            const end = ends[i]![lane];
+            x = Math.max(x, end === undefined ? left : end + (joined && lane === 'note' ? BEAM_GAP : GAPS[lane]) + left);
+          }
+        });
+        // Beamed notes stay close together unless another voice moves on without a beam.
+        if (last) {
+          const moving = items.flatMap((item, i) => (item?.event && last!.items[i]?.event ? [[item, last!.items[i]!] as const] : []));
+          if (moving.length && moving.every(([a, z]) => a.beam !== undefined && a.beam === z.beam)) last.stretch *= 0.3;
+        }
+        items.forEach((item, i) => {
+          if (!item) return;
+          for (const [lane, [, right]] of Object.entries(item.lanes) as [Lane, Extent][]) ends[i]![lane] = x + right;
+          previous[i] = item;
+        });
+        columns.push(last = { ...column, x, items });
+      }
+    });
+    return { columns, width: Math.max(1, ...ends.flatMap(e => Object.values(e))) };
+  }
+
   /** Puts items as close together as their lanes allow. */
   private place(block: MusicLine, measures: Item[][], from: number, to: number) {
     const sequence: Item[] = [];
@@ -509,12 +628,17 @@ class Renderer {
   // ---- Drawing one system ----
 
   private system(block: MusicLine, items: Placed[], natural: number, isRemainder: boolean) {
-    // Lines fill the page, but a few leftover notes would look odd stretched right across it.
-    const target = Math.min(this.inner, natural * (isRemainder ? 1.9 : 3.5));
-    const scale = Math.min(1, this.inner / natural);
-    const right = Math.max(natural, target);
     // Beamed notes stay close together so that the beats stand out.
     const stretches = items.map((item, i) => item.stretch * (item.beam !== undefined && item.beam === items[i + 1]?.beam ? 0.3 : 1));
+    const right = this.spread(items, stretches, natural, isRemainder, this.inner);
+    const { svg, top, bottom } = this.voice({ id: block.voice, verses: block.verses }, items, right, items[0]?.measure.number);
+    this.putSystem(svg, top, bottom, Math.min(1, this.inner / natural));
+  }
+
+  /** Shares out the spare width. Returns the right edge. */
+  private spread(items: { x: number }[], stretches: number[], natural: number, isRemainder: boolean, room: number): number {
+    // Lines fill the page, but a few leftover notes would look odd stretched right across it.
+    const right = Math.max(natural, Math.min(room, natural * (isRemainder ? 1.9 : 3.5)));
     const totalStretch = stretches.reduce((sum, s) => sum + s, 0);
     if (totalStretch > 0) {
       const unit = (right - natural) / totalStretch;
@@ -524,7 +648,19 @@ class Renderer {
         shift += unit * stretches[i]!;
       });
     }
+    return right;
+  }
 
+  private putSystem(svg: string, top: number, bottom: number, scale: number, indent = 0) {
+    this.breakable({ gap: 18 });
+    const originY = this.y - top * scale;
+    const transform = `translate(${round(this.margin + indent)} ${round(originY)})${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}`;
+    this.out.push(el('g', { class: 'mj-system', transform }, svg));
+    this.y = originY + bottom * scale + 10;
+  }
+
+  /** One voice of a system, around the middle of its digits. */
+  private voice(voice: { id: string; verses: number }, items: Placed[], right: number, number: number | undefined, numberAbove = false) {
     const markings = this.options.showMarkings !== false;
     const sky = new Skyline();
     const out: string[] = [];
@@ -553,11 +689,11 @@ class Renderer {
     };
     const span = (s: { start: string; end: string }) => {
       const from = this.order.get(s.start)!;
-      return from.voice === block.voice ? clip({ from: from.index, to: this.order.get(s.end)!.index }) : undefined;
+      return from.voice === voice.id ? clip({ from: from.index, to: this.order.get(s.end)!.index }) : undefined;
     };
 
     for (const tie of this.ties) {
-      const c = tie.voice === block.voice ? clip(tie) : undefined;
+      const c = tie.voice === voice.id ? clip(tie) : undefined;
       if (c) out.push(this.arc(c.x1, c.x2, sky, c.open));
     }
     for (const t of this.score.tuplets) {
@@ -640,14 +776,17 @@ class Renderer {
         bottom = Math.max(bottom, top + height + 4);
       }
     }
-    if (this.options.showLyrics !== false && block.verses > 0 && events.some(i => i.event.kind === 'note' && i.event.lyrics.length)) {
-      out.push(this.lyrics(events, block.verses, bottom + LYRIC_LINE, bodies));
-      bottom += LYRIC_LINE * block.verses + 4;
+    if (this.options.showLyrics !== false && voice.verses > 0 && events.some(i => i.event.kind === 'note' && i.event.lyrics.length)) {
+      out.push(this.lyrics(events, voice.verses, bottom + LYRIC_LINE, bodies));
+      bottom += LYRIC_LINE * voice.verses + 4;
     }
 
-    const number = items[0]?.measure.number;
     if (this.options.showBarNumbers !== false && number !== undefined && number > 1) {
-      out.push(text(-7, 4, String(number), { size: 10, anchor: 'end', font: DIGIT_FONT, color: this.ink }));
+      const above = sky.top(-2, 16) - 5;
+      out.push(text(numberAbove ? 0 : -7, numberAbove ? above : 4, String(number), {
+        size: 10, anchor: numberAbove ? undefined : 'end', font: DIGIT_FONT, color: this.ink
+      }));
+      if (numberAbove) sky.add(-2, 16, above - 9);
     }
 
     for (const { event, x } of events) {
@@ -656,12 +795,7 @@ class Renderer {
       }, el('rect', { x: x - 9, y: -14, width: 18, height: 32, fill: 'none', 'pointer-events': 'all' }) + bodies.get(event.id)!));
     }
 
-    const top = sky.highest;
-    this.breakable({ gap: 18 });
-    const originY = this.y - top * scale;
-    const transform = `translate(${round(this.margin)} ${round(originY)})${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}`;
-    this.out.push(el('g', { class: 'mj-system', transform }, out.join('')));
-    this.y = originY + bottom * scale + 10;
+    return { svg: out.join(''), top: sky.highest, bottom };
   }
 
   private event(event: Playable, x: number, markings: boolean, sky: Skyline): { svg: string; bottom: number } {
@@ -868,10 +1002,11 @@ class Renderer {
     }
   }
 
-  private barline({ end, start }: { end?: EndBarline; start?: StartBarline }, x: number): string {
-    const thin = (at: number) => line(at, BAR_TOP, at, BAR_BOTTOM, 1.2, this.ink);
-    const thick = (at: number) => line(at, BAR_TOP, at, BAR_BOTTOM, 3, this.ink);
-    const dots = (at: number) => dot(at, -3, 1.6, this.ink) + dot(at, 6, 1.6, this.ink);
+  private barline({ end, start }: { end?: EndBarline; start?: StartBarline }, x: number, top = BAR_TOP, bottom = BAR_BOTTOM): string {
+    const thin = (at: number) => line(at, top, at, bottom, 1.2, this.ink);
+    const thick = (at: number) => line(at, top, at, bottom, 3, this.ink);
+    // Between the voices there are only lines.
+    const dots = (at: number) => top !== BAR_TOP ? '' : dot(at, -3, 1.6, this.ink) + dot(at, 6, 1.6, this.ink);
     const opens = start === '|:';
     if (end === ':|' && opens) return dots(x - 9) + thin(x - 4) + thick(x) + thin(x + 4) + dots(x + 9);
     if (end === ':|') return dots(x - 9) + thin(x - 4) + thick(x);

@@ -16,6 +16,8 @@ Each note is a `<g class="mj-event">` with `data-id`, `data-start` and `data-end
 
 `renderPages(score, options)` returns an array of SVG documents for printing, one per page. Pages end between lines of music. `pageHeight` defaults to the proportions of A4. If the last page has little on it, everything is drawn up to 12% smaller to save that page; `tighten: false` turns this off.
 
+Scores with several voices (`V:`) are drawn with the voices one above the other and the beats lined up.
+
 For guqin, `view: 'jianzi'` draws the 减字 alone in rows, and `view: 'jianzi-vertical'` in ruled columns from right to left. Both leave out rhythm, dynamics and lyrics.
 
 For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kinko and Tozan schools print them, with the rhythm. `school: 'kinko' | 'tozan'` picks the signs and converts between them if needed.
@@ -26,7 +28,7 @@ For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kink
 
 `respellShakuhachi(score, school)` gives the `q:` tokens in the signs of the other school, by note id, and `shakuhachiRegisters(score)` the register each fingered note is in. `shiftFingerings(score, steps)` moves guqin 减字 and shakuhachi fingerings by steps of the scale.
 
-`examples/` holds musobuddy's sample scores, converted and rendered.
+`examples/` holds musobuddy's sample scores, converted and rendered, and a duet.
 
 Text uses the viewer's fonts, so Chinese text needs a Chinese font installed.
 
