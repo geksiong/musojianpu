@@ -1,3 +1,4 @@
+import { emptyJianzi, readJianziPart } from './jianzi.js';
 import { lookupDecoration, lookupNavigation } from './decorations.js';
 import type { Decoration } from './types.js';
 
@@ -62,8 +63,7 @@ export function convertLegacy(source: string): LegacyConversion {
     return true;
   });
   const instrument = INSTRUMENTS.find(([re]) => re.test((header.instrument ?? '').toLowerCase()))?.[1] ?? 'erhu';
-  const symbolic = instrument === 'guqin' || instrument === 'shakuhachi';
-  if (symbolic) {
+  if (instrument === 'shakuhachi') {
     problems.push({
       severity: 'warning', line: headerAt + 1,
       message: `${instrument} fingering symbols are not supported yet; they were kept as plain text above the notes`
@@ -98,7 +98,7 @@ export function convertLegacy(source: string): LegacyConversion {
       output.push(`${/s/i.test(letter!) ? 'P' : 'N'}:${escapeField(value)}`);
       return;
     }
-    const music = convertMusic(line, symbolic, warn);
+    const music = convertMusic(line, instrument, warn);
     if (music) {
       output.push(music);
       hasMusicForLyrics = true;
@@ -177,11 +177,13 @@ interface Token {
   body: string;
   after: string[];
   tags: Decoration[];
+  jianzi: string[];
   text: string[];
   isNote: boolean;
 }
 
-function convertMusic(line: string, symbolic: boolean, warn: (message: string, severity?: LegacyProblem['severity']) => void): string {
+function convertMusic(line: string, instrument: string, warn: (message: string, severity?: LegacyProblem['severity']) => void): string {
+  const symbolic = instrument === 'guqin' || instrument === 'shakuhachi';
   const out: (string | Token)[] = [];
   const brackets: ('slur' | 'tuplet' | 'hairpin')[] = [];
   const slurs: Token[][] = [];
@@ -200,7 +202,7 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
   const stray = new Set<string>();
   let i = 0;
 
-  const newToken = (body: string, isNote: boolean): Token => ({ before: [], body, after: [], tags: [], text: [], isNote });
+  const newToken = (body: string, isNote: boolean): Token => ({ before: [], body, after: [], tags: [], jianzi: [], text: [], isNote });
   const graceText = () => {
     const s = grace ? `{${grace.slashed ? '/' : ''}${grace.notes}}` : '';
     grace = undefined;
@@ -228,6 +230,10 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
     const custom: string[] = [];
     for (const [part] of raw.matchAll(/"[^"]*"|'[^']*'|「[^」]*」|『[^』]*』|“[^”]*”|[^,，;；\s]+/g)) {
       const quoted = part.length > 1 && /^(["']).*\1$/.test(part);
+      if (instrument === 'guqin' && !quoted && readJianziPart(part, emptyJianzi(''))) {
+        target.jianzi.push(part);
+        continue;
+      }
       const known = quoted ? undefined : lookupDecoration(OLD_TAGS[part.toLowerCase()] ?? part);
       if (!known) {
         custom.push(quoted ? part.slice(1, -1) : part);
@@ -247,6 +253,7 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
     if (pendingTags) {
       token.tags = pendingTags.tags;
       token.text = pendingTags.text;
+      token.jianzi = pendingTags.jianzi;
       pendingTags = undefined;
     }
     let m: RegExpMatchArray | null;
@@ -351,6 +358,18 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
       i += m[0].length;
       const probe = newToken('', false);
       readTags(m[1]!, probe);
+      if (probe.jianzi.length && !/^[#b=0-7<]/.test(line.slice(i))) {
+        const m = line.slice(i).match(/^([_/]*)(\.*)(~?)/)!;
+        i += m[0].length;
+        const token = newToken('x' + length(m[1]!, m[2]!), true);
+        if (pendingTags) {
+          probe.tags.unshift(...pendingTags.tags);
+          probe.text.unshift(...pendingTags.text);
+        }
+        pendingTags = probe;
+        finishToken(token, m[3] === '~');
+        continue;
+      }
       if (symbolic && probe.text.length && !/^[#b=0-7<]/.test(line.slice(i))) {
         lostSymbols++;
         i += line.slice(i).match(/^[_/]*\.*~?(?:\{[^}]*\})*/)![0].length;
@@ -385,6 +404,7 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
   if (grace && lastNote) lastNote.after.push(graceText());
   if (pendingTags && lastNote) {
     lastNote.text.push(...pendingTags.text);
+    lastNote.jianzi.push(...pendingTags.jianzi);
     for (const t of pendingTags.tags) {
       const taken = lastNote.tags.some(o => o.name === t.name || (!/ornament|technique/.test(t.category) && o.category === t.category));
       if (!taken) lastNote.tags.push(t);
@@ -393,9 +413,24 @@ function convertMusic(line: string, symbolic: boolean, warn: (message: string, s
   if (stray.size) warn(`Ignored ${[...stray].map(c => `"${c}"`).join(' ')}, as the old parser did`);
   if (lostSymbols) warn(`${lostSymbols} fingering symbol(s) written without a jianpu note were lost`, 'error');
   if (!out.some(t => typeof t !== 'string')) return '';
+  for (const t of out) {
+    if (typeof t === 'string' || !t.jianzi.length || (t.isNote && t.body[0] !== '0')) continue;
+    t.text.push(...t.jianzi.splice(0));
+    warn('减字 on a rest or dash were kept as plain text, because q: lines only line up with notes');
+  }
   // Bars used to end with the line; now an open bar would run on into the next one.
   if (barHasEvents) out.push(' |');
-  return out.map(t => (typeof t === 'string' ? t : write(t))).join('').replace(/ {2,}/g, ' ').trim();
+  const music = out.map(t => (typeof t === 'string' ? t : write(t))).join('').replace(/ {2,}/g, ' ').trim();
+  if (!out.some(t => typeof t !== 'string' && t.jianzi.length)) return music;
+  let begun = false;
+  const row = out.flatMap(t => {
+    if (typeof t === 'string') return begun && /^ (?:\||:)/.test(t) ? ['|'] : [];
+    if (!t.isNote || t.body[0] === '0') return [];
+    begun = true;
+    return [t.jianzi.join(',') || '_'];
+  });
+  if (row.at(-1) === '|') row.pop();
+  return `${music}\nq: ${row.join(' ')}`;
 }
 
 function navigation(raw: string): string | undefined {

@@ -1,5 +1,6 @@
 import { DEFAULT_SHORTHANDS, lookupDecoration, lookupNavigation, suggestDecoration } from './decorations.js';
 import { add, compare, frac, mul, toNumber, type Fraction } from './fraction.js';
+import { emptyJianzi, JianziReader, openStrings, readJianziPart, toPitches } from './jianzi.js';
 import { tokenizeLyrics } from './lyrics.js';
 import type {
   Accidental, Annotation, Block, Change, Decoration, Diagnostic, EndBarline, Extension, GraceGroup, Hairpin,
@@ -10,6 +11,7 @@ import type {
 const PITCH = "(##|bb|[#b=])?([1-7])([',]*)";
 const PITCH_G = new RegExp(PITCH, 'g');
 const NOTE = /^(##|bb|[#b=])?([0-7])([',]*)([/.]*)(~?)/;
+const PLACEHOLDER = /^x([/.]*)(~?)/;
 const CHORD = new RegExp(`^\\[((?:${PITCH})+)\\]([/.]*)(~?)`);
 const GRACE = new RegExp(`^(?:${PITCH}/*|\\s)*$`);
 const BARLINE = /^(?::\|\|:|:\|:|::|:\|\||:\||\|\]|\|\||\|:|\|)/;
@@ -21,6 +23,8 @@ const TUPLET_NORMAL: Record<number, number> = { 2: 3, 3: 2, 4: 3, 5: 4, 6: 4, 7:
 const START_MARKS = new Set<NavigationMark>(['segno', 'coda']);
 
 type Playable = Note | Extension;
+
+const isRest = (note: Note) => !note.pitches.length && !note.placeholder;
 
 interface Bar {
   duration: Fraction;
@@ -104,7 +108,8 @@ class Parser {
 
   private line(line: string, start: number) {
     const field = line.match(/^([A-Za-z]):(?!\|)\s*(.*)$/);
-    if (field) this.field(field[1]!, field[2]!.replaceAll('\\%', '%'), { start, end: start + line.length });
+    if (field?.[1] === 'q') this.jianzi(field[2]!, start + line.length - field[2]!.length, { start, end: start + line.length });
+    else if (field) this.field(field[1]!, field[2]!.replaceAll('\\%', '%'), { start, end: start + line.length });
     else this.music(line, start);
   }
 
@@ -137,8 +142,8 @@ class Parser {
       }
       case 'U': {
         const m = value.match(/^([A-Za-z])\s*=\s*!([^!]+)!$/);
-        if (m && m[1] !== 'b') this.shorthands.set(m[1]!, m[2]!);
-        else this.report('error', 'bad-field', 'Write shorthands as "U:n = !name,name!"; the letter b is reserved for flats', source);
+        if (m && !/[bx]/.test(m[1]!)) this.shorthands.set(m[1]!, m[2]!);
+        else this.report('error', 'bad-field', 'Write shorthands as "U:n = !name,name!"; b and x are reserved for flats and 减字 notes', source);
         return;
       }
       case 'V': this.selectVoice(value, source); return;
@@ -264,7 +269,7 @@ class Parser {
 
     const attachGraceAfter = () => {
       if (!grace) return;
-      if (lastNote?.pitches.length) lastNote.graceAfter = grace.group;
+      if (lastNote && !isRest(lastNote)) lastNote.graceAfter = grace.group;
       else this.report('warning', 'stray-grace', 'These grace notes have no note to attach to', grace.source);
       grace = undefined;
     };
@@ -297,7 +302,7 @@ class Parser {
       decorationSource = undefined;
     };
 
-    const placeNote = (pitches: Pitch[], lengthMarks: string, tie: boolean, source: SourceRange) => {
+    const placeNote = (pitches: Pitch[], lengthMarks: string, tie: boolean, source: SourceRange, placeholder = false) => {
       const underlines = lengthMarks.split('/').length - 1;
       const dots = lengthMarks.length - underlines;
       if (underlines > 4 || dots > 2) {
@@ -310,8 +315,9 @@ class Parser {
         kind: 'note', id: `n${this.nextId++}`, source, duration, decorations: [], annotations: [],
         pitches, underlines, dots, tie, lyrics: []
       };
+      if (placeholder) note.placeholder = true;
       if (grace) {
-        if (pitches.length) note.graceBefore = grace.group;
+        if (!isRest(note)) note.graceBefore = grace.group;
         else attachGraceAfter();
         grace = undefined;
       }
@@ -330,7 +336,8 @@ class Parser {
       }
       if (vs.tie) {
         const from = vs.tie.note.pitches;
-        if (!pitches.some(p => from.some(q => p.degree === q.degree && p.octave === q.octave))) {
+        const unknown = (placeholder || vs.tie.note.placeholder) && !isRest(note);
+        if (!unknown && !pitches.some(p => from.some(q => p.degree === q.degree && p.octave === q.octave))) {
           this.report('warning', 'bad-tie', 'A tie "~" must lead to the same pitch; use ( ) for a slur', vs.tie.source);
           vs.tie.note.tie = false;
         }
@@ -436,11 +443,14 @@ class Parser {
       } else if ((m = rest.match(NOTE))) {
         const source = at(m[0].length);
         const pitch = toPitch(m[1], m[2]!, m[3]!);
-        const isRest = pitch.degree === 0;
-        if (isRest && (m[1] || m[3] || m[5])) {
+        const silent = pitch.degree === 0;
+        if (silent && (m[1] || m[3] || m[5])) {
           this.report('warning', 'bad-rest', 'A rest cannot have an accidental, octave mark or tie', source);
         }
-        placeNote(isRest ? [] : [pitch], m[4]!, !isRest && m[5] === '~', source);
+        placeNote(silent ? [] : [pitch], m[4]!, !silent && m[5] === '~', source);
+        i += m[0].length;
+      } else if ((m = rest.match(PLACEHOLDER))) {
+        placeNote([], m[1]!, m[2] === '~', at(m[0].length), true);
         i += m[0].length;
       } else if ((m = rest.match(CHORD))) {
         const pitches = readPitches(m[1]!);
@@ -549,8 +559,7 @@ class Parser {
     const line = this.lastLine;
     if (!line) return this.report('error', 'stray-lyrics', 'Lyrics (w:) must follow a line of music', source);
     const verse = line.verses++;
-    const slots = line.measures.flatMap((m, bar) =>
-      m.items.filter((x): x is Note => x.kind === 'note' && x.pitches.length > 0).map(note => ({ note, bar })));
+    const slots = soundingNotes(line);
     let slot = 0;
     let bar = 0;
     let extra = 0;
@@ -573,6 +582,74 @@ class Parser {
     if (extra) this.report('warning', 'lyrics-overflow', `Verse ${verse + 1} has ${extra} more syllable(s) than notes`, source);
   }
 
+  // ---- Guqin tablature ----
+
+  private jianzi(value: string, start: number, source: SourceRange) {
+    const line = this.lastLine;
+    if (!line) return this.report('error', 'stray-jianzi', '减字 (q:) must follow a line of music', source);
+    const slots = soundingNotes(line);
+    let slot = 0;
+    let bar = 0;
+    let extra = 0;
+    let begun = false;
+    for (const m of value.matchAll(/\||[^\s|]+/g)) {
+      const at = { start: start + m.index, end: start + m.index + m[0].length };
+      if (m[0] === '|') {
+        if (!begun) continue; // An opening bar line, as in the music above.
+        bar++;
+        const target = slots.findIndex(s => s.bar >= bar);
+        const next = target === -1 ? slots.length : target;
+        if (slot > next) this.report('warning', 'jianzi-overflow', `There are more 减字 than notes in bar ${bar} of this line`, at);
+        slot = next;
+        continue;
+      }
+      begun = true;
+      const note = slots[slot++]?.note;
+      if (!note) extra++;
+      else if (!/^[_*]$/.test(m[0])) {
+        const jianzi = emptyJianzi(m[0]);
+        const unknown = m[0].split(/[,，]/).filter(part => part && !readJianziPart(part, jianzi));
+        if (unknown.length) this.report('error', 'bad-jianzi', `Cannot read "${unknown.join(',')}" as 减字; write e.g. 散勾一, 名九勾六 or 吟`, at);
+        if (note.jianzi) this.report('warning', 'duplicate-jianzi', 'This note already has 减字 from another q: line', at);
+        note.jianzi = jianzi;
+      }
+    }
+    if (extra) this.report('warning', 'jianzi-overflow', `This line has ${extra} more 减字 than notes`, source);
+  }
+
+  /** Gives `x` notes their pitches. Waits for the whole score, because 减字 come after the music they belong to. */
+  private resolveJianzi() {
+    const { key: firstKey, settings } = this.header;
+    for (const { id } of this.voices) {
+      const reader = new JianziReader();
+      const open = openStrings(settings.strings, firstKey);
+      let key = firstKey;
+      let tied: Note | undefined;
+      for (const block of this.blocks) {
+        if (block.kind !== 'music' || block.voice !== id) continue;
+        for (const item of block.measures.flatMap(m => m.items)) {
+          if (item.kind === 'change') key = item.key ?? key;
+          if (item.kind !== 'note') continue;
+          const sounding = item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
+          if (item.placeholder) {
+            item.pitches = sounding.length ? sounding : !item.jianzi && tied ? tied.pitches.map(p => ({ ...p })) : [];
+            if (!item.pitches.length) {
+              this.report('warning', 'unknown-pitch', item.jianzi
+                ? `"${item.jianzi.text}" does not say which string or 徽 to play`
+                : 'This x needs 减字 in a q: line to have a pitch', item.source);
+            }
+          }
+          if (tied && (tied.placeholder || item.placeholder) && tied.pitches.length && item.pitches.length &&
+            !item.pitches.some(p => tied!.pitches.some(q => p.degree === q.degree && p.octave === q.octave))) {
+            tied.tie = false;
+            this.report('warning', 'bad-tie', 'A tie "~" must lead to the same pitch; use ( ) for a slur', tied.source);
+          }
+          tied = item.tie ? item : undefined;
+        }
+      }
+    }
+  }
+
   // ---- End of score ----
 
   private finish() {
@@ -587,6 +664,7 @@ class Parser {
       }
       this.checkBars(vs.bars);
     }
+    this.resolveJianzi();
   }
 
   private checkBars(bars: Bar[]) {
@@ -602,6 +680,10 @@ class Parser {
     });
   }
 }
+
+/** Notes that lyrics and 减字 line up with, and the bar each is in. */
+const soundingNotes = (line: MusicLine) => line.measures.flatMap((m, bar) =>
+  m.items.filter((x): x is Note => x.kind === 'note' && !isRest(x)).map(note => ({ note, bar })));
 
 // ---- Pitches ----
 

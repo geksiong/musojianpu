@@ -69,7 +69,7 @@ describe('problems in the old notation', () => {
     expect(d!.message).toContain('"pull"');
   });
   it('reports unknown characters and carries on', () => {
-    const s = parse('1 8 x 2');
+    const s = parse('1 8 y 2');
     expect(codes(s)).toEqual(['unexpected-character', 'unexpected-character']);
     expect(degrees(s)).toBe('1 2');
   });

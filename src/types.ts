@@ -43,6 +43,28 @@ export interface Syllable {
   hyphen?: boolean;
 }
 
+export type JianziFinger = 'thumb' | 'index' | 'middle' | 'ring' | 'kneeling';
+export type JianziStroke =
+  | 'gou' | 'ti' | 'mo' | 'tiao' | 'da' | 'zhai' | 'pi' | 'tuo'
+  | 'li' | 'cuo' | 'fancuo' | 'lun' | 'gun' | 'fu' | 'suo' | 'bo' | 'ruyi';
+export type JianziActionName =
+  | 'shang' | 'xia' | 'chuo' | 'zhu' | 'yin' | 'nao' | 'zhuang' | 'qiaqi' | 'jinfu' | 'tuifu' | 'yan' | 'daiqi'
+  | 'fanqi' | 'fanzhi';
+
+/** Guqin tablature for one note, as written. Anything left out carries over from earlier notes. */
+export interface Jianzi {
+  text: string;
+  sound?: 'open' | 'stopped' | 'harmonic';
+  finger?: JianziFinger;
+  /** Position such as "9", "7.6" or "外". */
+  hui?: string;
+  stroke?: JianziStroke;
+  /** 1-7; two for 撮, 历, 滚 and the like. */
+  strings: number[];
+  /** Left-hand movements; `hui` is where a slide ends. */
+  actions: { name: JianziActionName; hui?: string }[];
+}
+
 interface EventBase {
   id: string;
   source: SourceRange;
@@ -56,6 +78,9 @@ export interface Note extends EventBase {
   kind: 'note';
   /** Highest first. Empty for a rest, more than one for a chord. */
   pitches: Pitch[];
+  /** Written as `x`: the pitches come from the 减字, and are empty if those don't settle them. */
+  placeholder?: true;
+  jianzi?: Jianzi;
   underlines: number;
   dots: number;
   /** Tied to the next note. */

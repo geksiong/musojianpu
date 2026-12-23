@@ -83,7 +83,7 @@ Markings go before the note: `!name!`, or several at once with `!mp,out,1!`. Chi
 
 `src/decorations.ts` lists every alias. Unknown names are errors. For free text, use `"text"` above the note or `"_text"` below it.
 
-**Shorthands.** `v` pull, `u` push, `T` trill, `H` fermata, `S` segno, `O` coda. `U:` defines your own, using any letter except `b`:
+**Shorthands.** `v` pull, `u` push, `T` trill, `H` fermata, `S` segno, `O` coda. `U:` defines your own, using any letter except `b` and `x`:
 
 ```jianpu
 U:m = !out,vib!
@@ -105,6 +105,7 @@ M:4/4
 | `V:` | Voice: following lines belong to it |
 | `P:` `N:` | Section heading; note printed as text |
 | `w:` | Lyrics for the line above |
+| `q:` | Guqin 减字 for the line above |
 | `X:` | Accepted and ignored |
 | `%` | Comment to the end of the line; write `\%` for a percent sign in a field |
 
@@ -122,6 +123,47 @@ M:4/4
 w: Twin-kle twin-kle | lit-tle star
 w: 一闪一闪亮晶晶
 ```
+
+## Guqin 减字
+
+A `q:` line puts 减字 under the notes. Write one token per note, separated by spaces. Rests and extensions take none, `_` skips a note and `|` jumps to the next bar.
+
+```jianpu
+I:instrument guqin
+I:strings 5-6-1-2-3-5-6
+K:F
+M:4/4
+| 5, 6, 1 2 | 6 1' [6,6] - |
+q: 散勾一 散挑二 散勾三 散挑四 | 名十勾五,绰,吟 名十挑六,注 散撮二七
+```
+
+A token is written the way it is read aloud: how the string is held, the 徽, the stroke, the string. Movements follow after commas.
+
+| Part | Written as |
+|---|---|
+| Held | `散` open, `泛` harmonic, or a finger: `大` `食` `中` `名` `跪` |
+| 徽 | `九`, `十三`, `七六` (7.6), `七半` (7.5), `外` |
+| Stroke | `勾` `剔` `抹` `挑` `打` `摘` `劈` `托` `历` `撮` `反撮` `轮` `滚` `拂` `锁` `拨` `如一` |
+| String | `一` to `七`; two for `撮一六`, `历七六` |
+| Movements | `绰` `注` `吟` `猱` `撞` `上七六` `下九` `进复` `退复` `掐起` `带起` `罨` `泛起` `泛止` |
+
+Digits work too (`名7.6勾6`), and so does hyphenated pinyin (`ming-7.6-gou-6`).
+
+**Pitch from 减字.** Write `x` for a note whose pitch should come from its 减字. It takes lengths, ties and markings like any other note, and prints as the jianpu digit:
+
+```jianpu
+I:instrument guqin
+K:F
+M:4/4
+| x x x/ x/ x |
+q: 散勾一 散挑三 名九勾三,绰 勾四 上七六
+```
+
+- A finger and 徽 carry over until they change, so `勾四` above is still 名九.
+- A token without a stroke, like `上七六`, moves on the string played last.
+- Between `泛起` and `泛止`, everything not marked `散` is a harmonic.
+- In a stopped `撮` the first string is open and the second one is stopped.
+- `I:strings` sets the tuning, lowest string first. Without it, the strings are tuned 正调 (C D F G A c d).
 
 ## Voices
 

@@ -1,0 +1,122 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { convertLegacy, parse, render, spellJianzi, type Note, type Score } from '../src/index.js';
+import { openStrings } from '../src/jianzi.js';
+
+const notes = (s: Score): Note[] =>
+  s.blocks.flatMap(b => (b.kind === 'music' ? b.measures.flatMap(m => m.items) : [])).filter((i): i is Note => i.kind === 'note');
+const show = (n: Note) => n.pitches.map(p =>
+  (p.accidental ?? '') + p.degree + (p.octave < 0 ? ',' : "'").repeat(Math.abs(p.octave))).join('+');
+const codes = (s: Score) => s.diagnostics.map(d => d.code);
+/** What `x` notes sound like, given their 减字. */
+const sounds = (q: string, header = 'K:F') => {
+  const s = parse(`${header}\n${q.replace(/[^\s|]+/g, 'x')}\nq: ${q}`);
+  return notes(s).map(show).join(' ');
+};
+const spell = (token: string) => {
+  const { before, core, after } = spellJianzi(notes(parse(`x\nq: ${token}`))[0]!.jianzi!);
+  return [...before, core ?? '·', ...after].join(' ');
+};
+
+describe('reading 减字', () => {
+  it('reads every part of a token', () => {
+    expect(notes(parse('x\nq: 大七六挑七,绰,上七,吟'))[0]!.jianzi).toEqual({
+      text: '大七六挑七,绰,上七,吟', sound: 'stopped', finger: 'thumb', hui: '7.6', stroke: 'tiao', strings: [7],
+      actions: [{ name: 'chuo' }, { name: 'shang', hui: '7' }, { name: 'yin' }]
+    });
+  });
+  it.each([
+    ['名九勾六', '名9勾6'], ['名十勾五', 'ming-10-gou-5'], ['名十八勾五', '名10.8勾5'], ['大十三打一', 'da-13-da-1'],
+    ['散撮一六', 'gq:san-cuo-1-6'], ['散历七六', '散歷七六'], ['名外勾一', '名徽外勾一'], ['上七半', 'shang7.5']
+  ])('%s = %s', (a, b) => {
+    const read = (t: string) => ({ ...notes(parse(`x\nq: ${t}`))[0]!.jianzi, text: '' });
+    expect(read(a)).toEqual(read(b));
+    expect(codes(parse(`1\nq: ${b}`))).toEqual([]);
+  });
+  it('points at tokens it cannot read', () => {
+    const s = parse('1 2\nq: 散勾一 名九,foo');
+    expect(s.diagnostics).toMatchObject([{ code: 'bad-jianzi', line: 2, column: 8, message: expect.stringContaining('"foo"') }]);
+    for (const bad of ['九', '散九勾一', '名十四五勾八', '名0勾1']) expect(codes(parse(`1\nq: ${bad}`)), bad).toEqual(['bad-jianzi']);
+  });
+});
+
+describe('lining up with the music', () => {
+  const place = (text: string) => notes(parse(text)).map(n => n.jianzi?.text ?? '.').join(' ');
+  it('skips rests and dashes, and follows bar lines', () => {
+    expect(place('| 1 0 2 - | 3 4 |\nq: | 散勾一 _ | 散勾三')).toBe('散勾一 . . 散勾三 .');
+  });
+  it('works together with lyrics', () => {
+    const [n] = notes(parse('x\nw: 山\nq: 散勾一'));
+    expect([n!.lyrics[0]!.text, n!.jianzi!.text]).toEqual(['山', '散勾一']);
+  });
+  it('reports what does not fit', () => {
+    expect(codes(parse('1\nq: 吟 吟'))).toEqual(['jianzi-overflow']);
+    expect(codes(parse('q: 吟\n1'))).toEqual(['stray-jianzi']);
+    expect(codes(parse('1\nq: 吟\nq: 猱'))).toEqual(['duplicate-jianzi']);
+    expect(codes(parse('x x\nq: _ 吟'))).toEqual(['unknown-pitch', 'unknown-pitch']);
+  });
+});
+
+describe('pitch of x notes', () => {
+  it('knows the open strings of 正调', () => {
+    expect(sounds('散勾一 散勾二 散勾三 散勾四 散勾五 散挑六 散挑七')).toBe('5, 6, 1 2 3 5 6');
+  });
+  it('follows the tuning', () => {
+    expect(openStrings(undefined, 'C')).toEqual([48, 50, 53, 55, 57, 60, 62]);
+    expect(openStrings('正调 5-6-1-2-3-5-6', 'F')).toEqual(openStrings(undefined, 'F'));
+    expect(openStrings('1-2-3-5-6-1-2', 'C')).toEqual([48, 50, 52, 55, 57, 60, 62]); // 慢三
+    expect(openStrings('2 3 5 6 1 2 3', 'Bb')).toEqual([48, 50, 53, 55, 58, 60, 62]); // 蕤宾
+    expect(openStrings("5,6,12356", 'F')).toEqual(openStrings(undefined, 'F'));
+  });
+  it.each([
+    ['名七勾一 名九勾一 名十勾一 名十三勾一', '5 2 1 6,'],
+    ['大七六挑七 大七九挑七 大十八挑七', "5' #4' #1'"],
+    ['泛七挑一 泛九挑一 泛十挑一 泛五挑一', "5 2' 5' 2'"],
+    ['散撮一六 名十撮三六 泛七撮一六', "5+5, 1'+1 5'+5"],
+    ['名九勾六 勾五 散勾一 勾六', "2' 7 5, 2'"],
+    ['名九勾六 上七六 下九 吟', "2' 4' 2' 2'"],
+    ['名九勾六,上七 勾六', "2' 5'"],
+    ['泛七挑一,泛起 挑六 九挑一,泛止 名九勾一', "5 5' 2' 2"],
+    ['名九勾四 大七九勾四 掐起 带起', "6 7 6 2"]
+  ])('%s', (q, expected) => expect(sounds(q)).toBe(expected));
+  it('follows key changes, ties and other voices', () => {
+    expect(notes(parse('K:F\nx [K:C] x~ x\nq: 散勾三 散勾三')).map(show)).toEqual(['1', '4', '4']);
+    expect(codes(parse('K:F\nx [K:C] x~ x\nq: 散勾三 散勾三'))).toEqual([]);
+    expect(codes(parse('K:F\nx~ x\nq: 散勾三 散勾四'))).toEqual(['bad-tie']);
+    const s = parse('K:F\n[V:1] x\nq: 名九勾六\n[V:2] x\nq: 勾六');
+    expect(notes(s).map(show)).toEqual(["2'", '']);
+  });
+  it('agrees with the jianpu written in the old sample', () => {
+    const { text, problems } = convertLegacy(readFileSync(new URL('fixtures/legacy/guqin-dual.txt', import.meta.url), 'utf8'));
+    expect(problems).toEqual([]);
+    const written = parse(text);
+    const worked = parse(text.replace(/^\|.*$/gm, l => l.replace(/\[[^\].]+\]|[1-7][',]*/g, 'x')));
+    expect(worked.diagnostics).toEqual([]);
+    const differences = notes(written).flatMap((n, i) =>
+      (show(n) === show(notes(worked)[i]!) ? [] : [`${n.jianzi!.text}: ${show(n)} / ${show(notes(worked)[i]!)}`]));
+    // The one difference is a mistake in the sample: 大指十徽 on the seventh string sounds 2', not 6.
+    expect(differences).toEqual(["大十抹七,猱: 6 / 2'"]);
+  });
+});
+
+describe('drawing 减字', () => {
+  it.each([
+    ['散勾一', '0k1+'], ['名九勾六,绰', 's9/k6+'], ['泛七挑五', 'fy7u5+'], ['散撮一六', 'C01|06+'], ['名十撮三六', 'C03|s10,6+'],
+    ['泛七撮一六', 'fyC7,1|7,6+'], ['散滚一六', ':gun16+'], ['散滚一三', ':gun1,3+'], ['名九历七六', 's9U76+'], ['大九罨六', 'v9V6+'],
+    ['大九掐起六', 'v9c6+'], ['掐起', '· c+'], ['上七六', '· :shang76+'], ['名九勾六,泛起,下十三,猱,泛止', ':fanqi+ s9k6+ :xia13+ :nao+ :fanzhi+'],
+    ['下1.2', '· :xia1,2+'], ['名外勾一', 'swaik1+'], ['绰', '/+']
+  ])('%s is %s in the font', (token, keys) => expect(spell(token)).toBe(keys));
+
+  const svg = (options = {}) => render(parse('K:F\n5, x 0\nw: a b\nq: 散勾一 名九勾六,吟'), options);
+  it('adds a row with readable titles', () => {
+    expect(svg()).toContain('<title>名九勾六,吟</title>');
+    expect(svg()).not.toMatch(/NaN|undefined|>x</);
+    expect(svg({ showJianzi: false })).not.toContain('JianZiPu');
+  });
+  it('embeds the font only when asked to and needed', () => {
+    expect(svg()).not.toContain('@font-face');
+    const font = 'a"b)</style>.ttf';
+    expect(svg({ jianziFont: font })).toContain('src:url("a%22b)%3C/style%3E.ttf")');
+    expect(render(parse('1 2'), { jianziFont: font })).not.toContain('@font-face');
+  });
+});

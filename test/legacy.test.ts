@@ -50,8 +50,15 @@ describe('convertLegacy', () => {
   it('points out music the old parser misread or lost', () => {
     expect(messages('1 3(5_6_)')).toContain('the 3 is missing');
     expect(messages('1 8 2')).toContain('"8"');
-    const guqin = convertLegacy('@instrument: guqin\n5{散勾一} {散挑三}');
-    expect(guqin.text).toContain('"^散勾一"5');
-    expect(guqin.problems.map(p => p.severity)).toEqual(['warning', 'error']);
+    const shakuhachi = convertLegacy('@instrument: shakuhachi\n5{ロ} {ツ}');
+    expect(shakuhachi.text).toContain('"^ロ"5');
+    expect(shakuhachi.problems.map(p => p.severity)).toEqual(['warning', 'error']);
+  });
+  it.each([
+    ['| 5,{散勾一,mp} {名九勾三,绰,吟}_ - | <5, 5>{散撮一六} 0 1 |', '| !mp!5, x/ - | [5,5] 0 1 |\nq: 散勾一 名九勾三,绰,吟 | 散撮一六 _'],
+    ['{mp} {散勾一} 0{吟}', '!mp!x "^吟"0 |\nq: 散勾一'],
+    ['5{gq:san-gou-1} 1{vib}', '5 !vib!1 |\nq: gq:san-gou-1 _']
+  ])('turns guqin markings into a q: line: %s', (old, converted) => {
+    expect(music(`@instrument: guqin\n${old}`)).toBe(converted);
   });
 });

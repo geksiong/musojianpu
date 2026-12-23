@@ -1,10 +1,11 @@
 import {
   accidentalGlyph, arpeggio, beatGlyph, decorationGlyph, label, navigationGlyph, place, type Glyph, type GlyphContext
 } from './glyphs.js';
+import { spellJianzi } from './jianzi.js';
 import { toNumber } from './fraction.js';
-import { DIGIT_FONT, dot, el, line, round, text, textWidth, wrapText } from './svg.js';
+import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
-  Change, Decoration, EndBarline, Extension, GraceGroup, Header, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
+  Change, Decoration, EndBarline, Extension, GraceGroup, Header, Jianzi, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
 } from './types.js';
 
 export interface RenderOptions {
@@ -21,6 +22,13 @@ export interface RenderOptions {
   showMarkings?: boolean;
   showLyrics?: boolean;
   showBarNumbers?: boolean;
+  /** Guqin 减字 under the notes. */
+  showJianzi?: boolean;
+  /**
+   * URL of JianZiPu.ttf (included in this package), added to the SVG as a web font. Needed to see 减字 unless the page
+   * already loads a font called "JianZiPu". For a file that works on its own, pass a `data:` URL.
+   */
+  jianziFont?: string;
   /** Finger numbers as 一二三 or 123. Default `chinese`. */
   fingering?: 'chinese' | 'arabic';
 }
@@ -37,14 +45,16 @@ const BAR_TOP = -11;
 const BAR_BOTTOM = 14;
 const LYRIC_SIZE = 15;
 const LYRIC_LINE = 20;
+const JIANZI_SIZE = 38;
+const JIANZI_SIGN_SIZE = 26;
 const LEFT_OF_NOTE = new Set(['su', 'sd', 'gua', 'guadown', 'li', 'lidown']);
 /** Nearest to the note first. */
 const STACK_ORDER = ['finger', 'ornament', 'technique', 'string', 'position', 'bowing'];
 const TEXT_DYNAMICS: Record<string, string> = { cresc: 'cresc.', dim: 'dim.', rit: 'rit.', accel: 'accel.', atempo: 'a tempo' };
 
 /** Horizontal space is reserved separately per lane, so lyrics don't push apart notes that have none. */
-type Lane = 'note' | 'mark' | 'low' | 'lyric';
-const GAPS: Record<Lane, number> = { note: 11, mark: 4, low: 5, lyric: 5 };
+type Lane = 'note' | 'mark' | 'low' | 'jianzi' | 'lyric';
+const GAPS: Record<Lane, number> = { note: 11, mark: 4, low: 5, jianzi: 4, lyric: 5 };
 const BEAM_GAP = 5;
 type Extent = [left: number, right: number];
 
@@ -123,7 +133,16 @@ class Renderer {
       ? el('rect', { width: this.width, height, fill: this.options.background }) : '';
     return el('svg', {
       xmlns: 'http://www.w3.org/2000/svg', width: this.width, height, viewBox: `0 0 ${round(this.width)} ${height}`
-    }, background + this.out.join('\n'));
+    }, this.fontFace() + background + this.out.join('\n'));
+  }
+
+  private fontFace(): string {
+    const url = this.options.jianziFont;
+    const used = this.options.showJianzi !== false && this.score.blocks.some(b =>
+      b.kind === 'music' && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
+    if (!url || !used) return '';
+    const safe = url.replace(/["\\\s<>&]/g, c => (c === '&' ? '&amp;' : encodeURIComponent(c)));
+    return el('style', {}, `@font-face{font-family:JianZiPu;src:url("${safe}")}`);
   }
 
   private indexEvents() {
@@ -199,7 +218,7 @@ class Renderer {
   }
 
   private setup(s: Record<string, string>): string {
-    const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫' };
+    const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴' };
     const instrument = s.instrument && (names[s.instrument.toLowerCase()] ?? s.instrument);
     const strings = s.strings && (/^\d-\d$/.test(s.strings) ? `${s.strings}弦` : s.strings);
     return [instrument, strings, s.flute, s.fingering].filter(Boolean).join(' · ');
@@ -286,6 +305,7 @@ class Renderer {
       const extents = source.lyrics.flatMap(l => (l ? [lyricExtent(l)] : []));
       if (extents.length) lanes.lyric = [Math.max(...extents.map(e => e[0])), Math.max(...extents.map(e => e[1]))];
     }
+    if (this.options.showJianzi !== false && source.kind === 'note' && source.jianzi) lanes.jianzi = jianziGlyphs(source.jianzi).extent;
     const beam = source.kind === 'note' ? source.beam : undefined;
     return { lanes, stretch: Math.sqrt(toNumber(source.duration)), beam, event: source, measure };
   }
@@ -426,6 +446,18 @@ class Renderer {
       }
       bottom = deepest;
     }
+    if (this.options.showJianzi !== false) {
+      const row = events.flatMap(({ event, x }) => (event.kind === 'note' && event.jianzi ? [{ event, x, ...jianziGlyphs(event.jianzi) }] : []));
+      if (row.length) {
+        const baseline = bottom + 4 + Math.max(...row.map(r => r.height));
+        for (const { event, x, glyphs } of row) {
+          const svg = glyphs.map(g => text(x + g.x, baseline, g.text, { size: g.size, font: 'JianZiPu', color: this.ink })).join('');
+          // Without the title, a pointer or screen reader would only find the font's internal codes.
+          bodies.set(event.id, bodies.get(event.id)! + el('g', { class: 'mj-jianzi' }, el('title', {}, escapeXml(event.jianzi!.text)) + svg));
+        }
+        bottom = baseline + JIANZI_SIZE * 0.38;
+      }
+    }
     if (this.options.showLyrics !== false && block.verses > 0 && events.some(i => i.event.kind === 'note' && i.event.lyrics.length)) {
       out.push(this.lyrics(events, block.verses, bottom + LYRIC_LINE, bodies));
       bottom += LYRIC_LINE * block.verses + 4;
@@ -456,14 +488,14 @@ class Renderer {
       sky.add(x - left, x + right, -4);
       return { svg: line(x - 6, 0, x + 6, 0, 1.8, this.ink), bottom: BAR_BOTTOM };
     }
-    const digit = (value: number, cy: number) =>
+    const digit = (value: number | 'x', cy: number) =>
       text(x, cy + HALF_DIGIT, String(value), { size: DIGIT_SIZE, bold: true, anchor: 'middle', font: DIGIT_FONT, color: this.ink });
     let svg = '';
     let bottom = HALF_DIGIT + 3;
     let top = -HALF_DIGIT - 1;
     if (event.underlines) bottom = UNDERLINE_TOP + (event.underlines - 1) * UNDERLINE_GAP + 2;
 
-    if (!event.pitches.length) svg += digit(0, 0);
+    if (!event.pitches.length) svg += digit(event.placeholder ? 'x' : 0, 0);
     let cy = 0;
     [...event.pitches].reverse().forEach((pitch, i) => {
       if (i > 0) cy = top - 2 - HALF_DIGIT - Math.max(0, -pitch.octave) * 5;
@@ -684,7 +716,33 @@ function lyricExtent({ text: value, hyphen }: Syllable): Extent {
 function barItem(measure: Measure, bar: NonNullable<Item['bar']>): Item {
   const left = !bar.end ? 1.5 : bar.end === ':|' ? 11 : bar.end === '|' && bar.start !== '||' ? 1 : 5;
   const extent: Extent = [left, bar.start === '|:' ? 11 : 1.5];
-  return { lanes: { note: extent, mark: [0, 0], lyric: [0, 0] }, stretch: 0, bar, measure };
+  return { lanes: { note: extent, mark: [0, 0], jianzi: [0, 0], lyric: [0, 0] }, stretch: 0, bar, measure };
+}
+
+/** 减字 centred on 0, with smaller signs to the left and right. Widths are fixed by the font. */
+function jianziGlyphs(jianzi: Jianzi) {
+  const { before, core, after } = spellJianzi(jianzi);
+  // Signs sit in the middle of a full-width cell; this is the part that has ink, apart from the wider 掐起.
+  const sign = (value: string) => (value === 'c+' ? { from: 0.16, width: 0.68 } : { from: 0.25, width: 0.5 });
+  const coreWidth = core ? JIANZI_SIZE * (/^(?:fy)?(?:F?C|B)/.test(core) ? 1.5 : 0.95) : 0;
+  const widths = (list: string[]) => list.reduce((w, s) => w + sign(s).width * JIANZI_SIGN_SIZE, 0);
+  const alone = core ? 0 : (widths(before) + widths(after)) / 2;
+  const left = core ? coreWidth / 2 + widths(before) : alone;
+  const right = core ? coreWidth / 2 + widths(after) : alone;
+  const glyphs: { text: string; x: number; size: number }[] = [];
+  let x = -left;
+  const add = (value: string) => {
+    const { from, width } = sign(value);
+    glyphs.push({ text: value, x: x - from * JIANZI_SIGN_SIZE, size: JIANZI_SIGN_SIZE });
+    x += width * JIANZI_SIGN_SIZE;
+  };
+  before.forEach(add);
+  if (core) glyphs.push({ text: core, x, size: JIANZI_SIZE });
+  x += coreWidth;
+  after.forEach(add);
+  // The canopy of a harmonic 撮 reaches higher than anything else.
+  const height = JIANZI_SIZE * (core?.startsWith('fyC') || core?.startsWith('fyF') ? 1.28 : 1.08);
+  return { glyphs, height, extent: [left, right] as Extent };
 }
 
 const accidentalWidth = (n: Note) =>
