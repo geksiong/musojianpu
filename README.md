@@ -33,3 +33,7 @@ For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kink
 Text uses the viewer's fonts, so Chinese text needs a Chinese font installed.
 
 `npm test`, `npm run typecheck`, `npm run build`
+
+## License
+
+MIT, see `LICENSE`. The JianZiPu font in `fonts/` has its own license, the SIL Open Font License (`fonts/JianZiPu-OFL.txt`).
