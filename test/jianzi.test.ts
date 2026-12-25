@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { convertLegacy, parse, render, spellJianzi, type Note, type Score } from '../src/index.js';
+import { convertLegacy, JianziFont, parse, render, spellJianzi, type Note, type Score } from '../src/index.js';
 import { openStrings } from '../src/jianzi.js';
 
 const notes = (s: Score): Note[] =>
@@ -151,6 +151,18 @@ describe('pitch of x notes', () => {
   });
 });
 
+const SHAPED: [string, number[][]][] = [
+  ['0k1+', [[413, 0, 500, 450], [228, 0, 170, -200], [251, 0, 298, -71], [221, 1000, 0, 0]]],
+  ['s9/k6+', [[406, 0, 150, 495], [383, 0, 500, 495], [435, 0, 400, 295], [228, 0, 170, -245], [350, 0, 298, -116], [221, 1000, 0, 0]]],
+  ['s10.8k6+', [[406, 0, 150, 450], [259, 0, 500, 450], [228, 0, 170, -200], [350, 0, 298, -71], [221, 1000, 0, 0]]],
+  ['C03|s10,6+', [[444, 0, 250, -200], [413, 0, 350, 220], [317, 0, 175, -165], [219, 500, 0, 0], [406, 0, 275, 220], [262, 0, 625, 220], [350, 0, 450, -165], [221, 1000, 0, 0]]],
+  ['fyC7,1|7,6+', [[436, 0, 575, 1050], [444, 0, 250, -200], [361, 0, 350, 220], [251, 0, 175, -165], [219, 500, 0, 0], [361, 0, 618, 220], [350, 0, 443, -165], [221, 1000, 0, 0]]],
+  [':gun1,3+', [[220, 0, 0, 0], [401, 0, 325, 510], [251, 0, 325, 125], [317, 0, 325, -260], [221, 1000, 0, 0]]],
+  [':xia7ban+', [[220, 0, 0, 0], [424, 0, 325, 510], [361, 0, 325, 125], [385, 0, 325, -260], [221, 1000, 0, 0]]],
+  ['swaik1+', [[406, 0, 150, 450], [421, 0, 500, 450], [228, 0, 170, -200], [251, 0, 298, -71], [221, 1000, 0, 0]]],
+  [':fanqi+', [[220, 0, 0, 0], [396, 0, 325, 318], [410, 0, 325, -68], [221, 1000, 0, 0]]]
+];
+
 describe('drawing 减字', () => {
   it.each([
     ['散勾一', '0k1+'], ['名九勾六,绰', 's9/k6+'], ['泛七挑五', 'fy7u5+'], ['散撮一六', 'C01|06+'], ['名十撮三六', 'C03|s10,6+'],
@@ -205,6 +217,28 @@ describe('drawing 减字', () => {
     });
     it('falls back to jianpu when there are no 减字', () => {
       expect(render(parse('1 2'), { view: 'jianzi' })).toBe(render(parse('1 2')));
+    });
+  });
+  describe('as outlines', () => {
+    const file = readFileSync(new URL('../fonts/JianZiPu.ttf', import.meta.url));
+    const jianziFont = new JianziFont(file);
+    it.each(['jianpu', 'jianzi', 'jianzi-vertical'] as const)('needs no font in the %s view', view => {
+      const out = svg({ jianziFont, view });
+      expect(out).not.toMatch(/JianZiPu|@font-face|NaN|undefined/);
+      expect(out.match(/<path transform="[^"]+" d="M[^"]+z"/g)).toHaveLength(3);
+      expect(out).toContain('<title>名九勾六,吟</title>');
+    });
+    // Glyph, advance, x and y, as HarfBuzz gives them.
+    it.each(SHAPED)('places the parts of %s like HarfBuzz', (keys, expected) => {
+      expect(jianziFont.shape(keys).map(g => [g.id, g.advance, g.x, g.y])).toEqual(expected);
+    });
+    it('reads an ArrayBuffer too', () => {
+      const copy = new Uint8Array(file).buffer;
+      expect(new JianziFont(copy).path('0k1+')).toBe(jianziFont.path('0k1+'));
+    });
+    it('turns down other files', () => {
+      expect(() => new JianziFont(new Uint8Array(4))).toThrow('Not a TrueType font');
+      expect(() => new JianziFont(new TextEncoder().encode('wOF2 and so on'))).toThrow('Not a TrueType font');
     });
   });
   it('embeds the font only when asked to and needed', () => {

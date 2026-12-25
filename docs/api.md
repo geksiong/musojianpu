@@ -70,7 +70,7 @@ Draws a score as one SVG document. The height follows from the content.
 | `showBarNumbers` | `true` | Bar numbers at the start of each line after the first |
 | `showJianzi` | `true` | 减字 or shakuhachi fingerings under the notes |
 | `fingering` | `'chinese'` | Finger numbers as 一二三 (`'chinese'`) or 123 (`'arabic'`) |
-| `jianziFont` | none | URL of `JianZiPu.ttf`; see [Fonts](../README.md#fonts) |
+| `jianziFont` | none | A [`JianziFont`](#new-jianzifontfile-arraybuffer--arraybufferview), to draw 减字 as outlines, or the URL of `JianZiPu.ttf`; see [Fonts](../README.md#fonts) |
 | `school` | from `I:school` | `'kinko'` or `'tozan'`: whose signs the `shakuhachi` view uses. Fingerings written for the other school are converted |
 | `columnHeight` | `520` | Height of the columns in the `jianzi-vertical` and `shakuhachi` views, at least 160 |
 
@@ -127,6 +127,12 @@ Gives the register of each fingered note, `'otsu'`, `'kan'` or `'daikan'`, wheth
 ### `spellJianzi(jianzi: Jianzi): { before: string[]; core?: string; after: string[] }`
 
 Gives what to type in the JianZiPu font to draw a 减字: signs before the character, the character itself, and signs after it. You only need it if you draw 减字 yourself.
+
+### `new JianziFont(file: ArrayBuffer | ArrayBufferView)`
+
+Reads the content of `JianZiPu.ttf`, for the `jianziFont` option. It throws if the file is not a TrueType font or uses features that JianZiPu does not have; WOFF files do not work.
+
+`path(text)` gives the outline of a text from `spellJianzi` as SVG path data, in units of 1/1000 of the font size, with y downwards from the baseline.
 
 ## Converting old scores
 

@@ -2,12 +2,13 @@ import {
   accidentalGlyph, arpeggio, beatGlyph, decorationGlyph, label, navigationGlyph, place, type Glyph, type GlyphContext
 } from './glyphs.js';
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
+import type { JianziFont } from './jianzi-font.js';
 import { toNumber } from './fraction.js';
 import { bracket, isTwoHanded, lineUp, type Bar, type Column } from './voices.js';
 import { isShakuhachi, KANA_FONT, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
 import { FRAME_EDGE, FRAME_GAP, type Strip } from './columns.js';
 import { ShakuhachiView } from './shakuhachi-view.js';
-import { DIGIT_FONT, dot, el, escapeXml, line, round, text, textWidth, wrapText } from './svg.js';
+import { DIGIT_FONT, dot, el, escapeXml, jianziText, line, round, text, textWidth, wrapText } from './svg.js';
 import type {
   Change, Decoration, EndBarline, Extension, GraceGroup, Header, Measure, Meter, MusicLine, Note, Score, StartBarline, Syllable, Tempo
 } from './types.js';
@@ -40,10 +41,11 @@ export interface RenderOptions {
   /** Guqin 减字 or shakuhachi fingerings under the notes. */
   showJianzi?: boolean;
   /**
-   * URL of JianZiPu.ttf (included in this package), added to the SVG as a web font. Needed to see 减字 unless the page
-   * already loads a font called "JianZiPu". For a file that works on its own, pass a `data:` URL.
+   * How to draw 减字, which need the font JianZiPu.ttf (included in this package). With a `JianziFont` they are drawn as
+   * outlines, and the SVG needs no font. With a URL, the SVG loads the font from there. Without either, they are text
+   * that only shows up right if the page has loaded a font called "JianZiPu".
    */
-  jianziFont?: string;
+  jianziFont?: string | JianziFont;
   /** Finger numbers as 一二三 or 123. Default `chinese`. */
   fingering?: 'chinese' | 'arabic';
 }
@@ -273,7 +275,7 @@ class Renderer {
   }
 
   private jianziOnly(vertical: boolean, showHeader: boolean) {
-    const jianzi = new JianziView(this.ink, this.accent);
+    const jianzi = new JianziView(this.ink, this.accent, this.jianziOutlines);
     if (vertical) {
       this.strips(jianzi.columns(
         this.score, this.margin, this.y, this.inner, Math.max(160, this.options.columnHeight ?? 520), showHeader
@@ -305,11 +307,16 @@ class Renderer {
     return schoolOf(this.score.header.settings.school);
   }
 
+  private get jianziOutlines(): JianziFont | undefined {
+    const font = this.options.jianziFont;
+    return typeof font === 'string' ? undefined : font;
+  }
+
   private fontFace(): string {
     const url = this.options.jianziFont;
     const alone = (this.options.view ?? 'jianpu') !== 'jianpu';
     const used = (alone || this.options.showJianzi !== false) && hasJianzi(this.score);
-    if (!url || !used) return '';
+    if (typeof url !== 'string' || !url || !used) return '';
     const safe = url.replace(/["\\\s<>&]/g, c => (c === '&' ? '&amp;' : encodeURIComponent(c)));
     return el('style', {}, `@font-face{font-family:JianZiPu;src:url("${safe}")}`);
   }
@@ -759,7 +766,7 @@ class Renderer {
       if (row.length) {
         const baseline = bottom + 4 + Math.max(...row.map(r => r.height));
         for (const { event, x, glyphs } of row) {
-          const svg = glyphs.map(g => text(x + g.x, baseline, g.text, { size: g.size, font: 'JianZiPu', color: this.ink })).join('');
+          const svg = glyphs.map(g => jianziText(x + g.x, baseline, g.text, g.size, this.ink, this.jianziOutlines)).join('');
           // Without the title, a pointer or screen reader would only find the font's internal codes.
           bodies.set(event.id, bodies.get(event.id)! + el('g', { class: 'mj-jianzi' }, el('title', {}, escapeXml(event.jianzi!.text)) + svg));
         }

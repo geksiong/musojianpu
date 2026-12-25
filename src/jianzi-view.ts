@@ -1,6 +1,7 @@
 import { emptyJianzi, spellJianzi } from './jianzi.js';
+import type { JianziFont } from './jianzi-font.js';
 import { Columns, verticalLength, verticalText, type Piece, type Strip } from './columns.js';
-import { DIGIT_WIDTH, el, escapeXml, plainDigits, text, textWidth } from './svg.js';
+import { DIGIT_WIDTH, el, escapeXml, jianziText, plainDigits, text, textWidth } from './svg.js';
 import type { Jianzi, MusicLine, NavigationMark, Note, Score } from './types.js';
 
 export const JIANZI_SIZE = 38;
@@ -76,7 +77,7 @@ export class JianziView {
   private repeating = false;
   private tied = false;
 
-  constructor(private ink: string, private accent: string) {}
+  constructor(private ink: string, private accent: string, private font?: JianziFont) {}
 
   private cells(block: MusicLine): Cell[] {
     const cells: Cell[] = [];
@@ -118,7 +119,7 @@ export class JianziView {
   }
 
   private glyph(value: string, x: number, baseline: number, size: number): string {
-    return text(x, baseline, value, { size, font: 'JianZiPu', color: this.ink });
+    return jianziText(x, baseline, value, size, this.ink, this.font);
   }
 
   /** One line of music, wrapped between bars where possible. */

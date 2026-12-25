@@ -1,3 +1,4 @@
+import type { JianziFont } from './jianzi-font.js';
 import type { Pitch } from './types.js';
 
 /** Small helpers for building SVG markup. Coordinates are rounded to keep files compact. */
@@ -40,6 +41,12 @@ export const text = (x: number, y: number, value: string, style: TextStyle): str
     'text-anchor': style.anchor === 'start' ? undefined : style.anchor,
     'font-weight': style.bold ? 'bold' : undefined, 'font-style': style.italic ? 'italic' : undefined, fill: style.color
   }, escapeXml(value));
+
+/** Text in the JianZiPu font: as outlines if the font is at hand, and otherwise as text for the viewer's copy of it. */
+export function jianziText(x: number, y: number, value: string, size: number, color: string, font?: JianziFont): string {
+  if (!font) return text(x, y, value, { size, font: 'JianZiPu', color });
+  return el('path', { transform: `translate(${round(x)} ${round(y)}) scale(${size / 1000})`, d: font.path(value), fill: color });
+}
 
 export const line = (x1: number, y1: number, x2: number, y2: number, width: number, color: string): string =>
   el('line', { x1, y1, x2, y2, stroke: color, 'stroke-width': width });

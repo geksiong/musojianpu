@@ -63,11 +63,22 @@ If a score does not have what the view needs, it is drawn as jianpu.
 
 ## Fonts
 
-**减字** need the JianZiPu font, which comes with the package but is not in the JavaScript. Without it they show up as Latin letters and numbers. Do one of these:
+**减字** need the JianZiPu font, which comes with the package but is not in the JavaScript. Without it they show up as Latin letters and numbers. The surest way is to have them drawn as outlines, so that the SVG needs no font and looks the same everywhere, also in an `<img>` or on GitHub:
+
+```ts
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { JianziFont, parse, render } from 'musojianpu';
+
+const file = fileURLToPath(import.meta.resolve('musojianpu/fonts/JianZiPu.ttf'));
+const jianziFont = new JianziFont(readFileSync(file)); // in a browser: await (await fetch(url)).arrayBuffer()
+const svg = render(parse(text), { jianziFont });
+```
+
+Create the `JianziFont` once and use it for every score. Each 减字 adds a few KB to the SVG. To keep SVGs smaller, leave the 减字 as text and do one of these instead:
 
 - Load `musojianpu/fonts/JianZiPu.ttf` in your page under the name `JianZiPu`.
 - Pass its URL as the `jianziFont` option. A browser does not load the font this way when the SVG is shown in an `<img>`.
-- Pass it as a `data:` URL in `jianziFont`. The SVG then works anywhere, but is about 750 KB larger.
 
 **Other text** uses the viewer's fonts, so Chinese and Japanese text needs a font for that language installed.
 
