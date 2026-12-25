@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse, type MusicLine, type Note, type Score } from '../src/index.js';
 
@@ -24,6 +24,11 @@ describe('spec', () => {
     const table = spec.slice(spec.indexOf('| Bowing |'), spec.indexOf('| Hairpins |'));
     for (const [, name] of table.matchAll(/`([a-z]+\d?)`/g)) ok(`!${name}!1`);
   });
+});
+
+describe('the scores in examples/', () => {
+  const folder = new URL('../examples/', import.meta.url);
+  it.each(readdirSync(folder).filter(f => f.endsWith('.jianpu')))('%s parses cleanly', file => void ok(readFileSync(new URL(file, folder), 'utf8')));
 });
 
 describe('notes', () => {
