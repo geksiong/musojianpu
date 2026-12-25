@@ -1,0 +1,179 @@
+# API
+
+Everything here is exported from `musojianpu`, along with the types of the parsed score.
+
+- [Parsing](#parsing)
+- [Rendering](#rendering)
+- [Working with the SVG](#working-with-the-svg)
+- [Guqin and shakuhachi](#guqin-and-shakuhachi)
+- [Converting old scores](#converting-old-scores)
+- [Diagnostics](#diagnostics)
+
+## Parsing
+
+### `parse(text: string): Score`
+
+Reads a score written in the [MusoJianpu syntax](syntax.md). It never throws: problems are listed in `score.diagnostics` and the rest is still parsed.
+
+| `Score` | Holds |
+|---|---|
+| `header` | Title, composers, key, meter, tempo and `I:` settings |
+| `voices` | Id and name of each voice |
+| `blocks` | Lines of music, headings (`P:`) and remarks (`N:`), in source order |
+| `slurs` `tuplets` `hairpins` | Each has the ids of its first and last event, so it can cross bars and lines |
+| `diagnostics` | [Problems](#diagnostics), in source order |
+
+A line of music has `measures`, and a measure has `items`:
+
+| `kind` | Is |
+|---|---|
+| `note` | A note, chord or rest. `pitches` is empty for a rest, and for an `x` whose pitch is unknown (`placeholder` is then true) |
+| `extension` | A `-` |
+| `change` | A new key, meter or tempo |
+
+Notes and extensions have an `id`, a `source` range (offsets into the text) and a `duration` in quarter notes. Durations are exact fractions, `[numerator, denominator]`: an eighth note is `[1, 2]`.
+
+For example, to list all notes:
+
+```ts
+const notes = score.blocks
+  .flatMap(block => (block.kind === 'music' ? block.measures : []))
+  .flatMap(measure => measure.items)
+  .filter(item => item.kind === 'note');
+```
+
+Ids are given out in order as the text is parsed. Editing the text can change them, so don't store them.
+
+`src/types.ts` documents every field.
+
+### `lookupDecoration(name: string): Decoration | undefined`
+
+Finds a marking by any of its names: `lookupDecoration('拉')` gives `{ name: 'pull', category: 'bowing' }`. It does not know hairpins or navigation signs.
+
+## Rendering
+
+### `render(score: Score, options?: RenderOptions): string`
+
+Draws a score as one SVG document. The height follows from the content.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `width` | `800` | Width in SVG units, at least 200 |
+| `margin` | `32` | Space around the page |
+| `color` | `'currentColor'` | Notes and text. The default follows the text colour of the page if the SVG is inline |
+| `markingColor` | `'#C23E1E'` | Fingerings, bowings and other markings |
+| `background` | none | Page background |
+| `view` | `'jianpu'` | `'jianpu'`, `'jianzi'`, `'jianzi-vertical'` or `'shakuhachi'`; see [Views](../README.md#views) |
+| `showHeader` | `true` | Title, composers, key, meter and tempo |
+| `showMarkings` | `true` | Markings on the notes |
+| `showLyrics` | `true` | Lyrics |
+| `showBarNumbers` | `true` | Bar numbers at the start of each line after the first |
+| `showJianzi` | `true` | 减字 or shakuhachi fingerings under the notes |
+| `fingering` | `'chinese'` | Finger numbers as 一二三 (`'chinese'`) or 123 (`'arabic'`) |
+| `jianziFont` | none | URL of `JianZiPu.ttf`; see [Fonts](../README.md#fonts) |
+| `school` | from `I:school` | `'kinko'` or `'tozan'`: whose signs the `shakuhachi` view uses. Fingerings written for the other school are converted |
+| `columnHeight` | `520` | Height of the columns in the `jianzi-vertical` and `shakuhachi` views, at least 160 |
+
+The 减字-only views leave out rhythm, dynamics and lyrics. The shakuhachi view shows rhythm but no lyrics.
+
+### `renderPages(score: Score, options?: PageOptions): string[]`
+
+Draws a score as pages of the same size, each an SVG document. Pages end between lines of music, and a heading stays with the music after it. It takes the options above and these:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `pageHeight` | `width × √2` | Height of a page in SVG units. The default has the proportions of A4 |
+| `showPageNumbers` | `true` | "2 / 3" at the foot of each page, if there is more than one |
+| `tighten` | `true` | Draw everything up to 12% smaller if that saves a last page with little on it |
+
+In the views with columns, `columnHeight` is adjusted so that the columns fill the page.
+
+## Working with the SVG
+
+| Class | Element |
+|---|---|
+| `mj-event` | One note, rest or `-`. The 减字-only and shakuhachi views do not have one for every event |
+| `mj-system` | One line of music, or one frame of columns |
+| `mj-voice` | One voice within a system, in scores with several voices |
+| `mj-slur` | A slur or tie |
+| `mj-jianzi` `mj-fingering` | The 减字 or shakuhachi fingering of a note, with its source text as `<title>` |
+
+Each `mj-event` has `data-id`, the id of the note in the score, and `data-start` and `data-end`, offsets into the source text. Use them for clicks, selection and playback highlighting:
+
+```ts
+container.innerHTML = render(score);
+container.addEventListener('click', e => {
+  const event = (e.target as Element).closest<SVGGElement>('.mj-event');
+  if (event) editor.setSelectionRange(Number(event.dataset.start), Number(event.dataset.end));
+});
+```
+
+## Guqin and shakuhachi
+
+These functions return a `Map` by note id. None of them changes the score.
+
+### `shiftFingerings(score: Score, steps: number): Map<string, ShiftedSign>`
+
+Moves guqin 减字 or shakuhachi fingerings up or down by steps of the scale, to go with digits moved the same way. `token` is the new `q:` token. If no sign gives the new pitch, `unplayable` is true and `token` holds only what is left, such as 泛起 or shakuhachi techniques; it may be empty. An `x` note then needs a digit instead.
+
+### `respellShakuhachi(score: Score, school: 'kinko' | 'tozan'): Map<string, string>`
+
+Gives the `q:` tokens in the signs of a school. They sound the same. If you write them back into the text, change `I:school` too.
+
+### `shakuhachiRegisters(score: Score): Map<string, ShakuhachiRegister>`
+
+Gives the register of each fingered note, `'otsu'`, `'kan'` or `'daikan'`, whether it is written there or carried over.
+
+### `spellJianzi(jianzi: Jianzi): { before: string[]; core?: string; after: string[] }`
+
+Gives what to type in the JianZiPu font to draw a 减字: signs before the character, the character itself, and signs after it. You only need it if you draw 减字 yourself.
+
+## Converting old scores
+
+### `convertLegacy(text: string): LegacyConversion`
+
+Translates a score from musobuddy's original notation. It returns `{ text, problems }`. Each problem has a `line` in the old text, a `message` and a `severity`: `error` means some music was lost, `warning` that the result is worth checking.
+
+```ts
+const { text, problems } = convertLegacy(oldText);
+const score = parse(text);
+```
+
+## Diagnostics
+
+Each diagnostic has a `severity`, a `code`, a `message` for people, a `source` range, and a `line` and `column` that count from 1.
+
+### Errors
+
+| Code | Cause |
+|---|---|
+| `unexpected-character` | A character that means nothing there, or a bracket or quote that is not closed |
+| `bad-field` `unknown-field` | A field that cannot be read; `L:`, which this format does not have |
+| `bad-inline-field` | An inline field other than `K`, `M` and `Q`, or `[V:…]` inside a line |
+| `bad-length` | More than four `/` or two `.` |
+| `bad-grace` | Something other than pitches in `{ }` |
+| `nested-tuplet` | A tuplet inside a tuplet |
+| `unmatched-slur` `unmatched-hairpin` | An end without a start |
+| `empty-bar` | `:\|` or `\|]` with no bar to close |
+| `misplaced-ending` `misplaced-mark` | An ending or navigation sign in the wrong part of a bar |
+| `unknown-decoration` | An unknown marking; the message suggests a similar one if there is one |
+| `stray-lyrics` `stray-jianzi` | `w:` or `q:` with no music before it |
+| `bad-jianzi` `bad-fingering` | A `q:` token that cannot be read |
+
+### Warnings
+
+| Code | Cause |
+|---|---|
+| `bar-too-long` `bar-too-short` | A bar that does not fit the meter |
+| `incomplete-tuplet` | The bar or line ends before the tuplet is full |
+| `bad-tie` | A tie to a different pitch, or to nothing |
+| `bad-rest` | A rest with an accidental, octave mark or tie |
+| `single-chord` | A chord of one note, often an ending without its dot |
+| `short-slur` `open-slur` `open-hairpin` | A slur on fewer than two notes; a slur or hairpin that is never closed |
+| `stray-grace` `stray-marking` `stray-change` | Grace notes, a marking or a change with no note or music to belong to |
+| `misplaced-ending` | An ending with no bar after it on the line |
+| `lyrics-overflow` `jianzi-overflow` | More syllables or `q:` tokens than notes, in a bar or line |
+| `duplicate-jianzi` | A second `q:` line for the same note |
+| `unclear-pinch` | A 撮 that does not say which string is stopped |
+| `unknown-pitch` | An `x` whose pitch cannot be worked out |
+| `unknown-field` | An unknown field, which is ignored |

@@ -2,6 +2,14 @@
 
 A text format for jianpu (简谱). It follows the structure of [ABC notation](https://abcnotation.com/wiki/abc:standard:v2.1), with scale degrees `1`-`7` in place of letter names. It is not valid ABC; see [Differences from ABC](#differences-from-abc).
 
+- [Structure of a score](#structure-of-a-score)
+- Music: [Notes](#notes) · [Groups](#groups) · [Bars](#bars) · [Markings](#markings)
+- [Fields](#fields) · [Lyrics](#lyrics) · [Voices](#voices)
+- Tablature: [Guqin 减字](#guqin-减字) · [Shakuhachi fingerings](#shakuhachi-fingerings)
+- [Differences from ABC](#differences-from-abc)
+
+## Structure of a score
+
 ```jianpu
 T:茉莉花
 T:Jasmine Flower
@@ -19,6 +27,8 @@ w: 好 一 朵 美 丽 的 _ 茉 莉 _ 花，
 w: 芬 芳 美 丽 _ 满 枝 桠，
 ```
 
+A line that starts with a letter and a colon is a [field](#fields); any other line is music. Fields before the first music describe the whole score. `w:` and `q:` lines belong to the line of music above them. Each line of music starts a new line in the drawing, and is broken further if it is too long for the page.
+
 ## Notes
 
 | Write | Meaning |
@@ -33,7 +43,7 @@ w: 芬 芳 美 丽 _ 满 枝 桠，
 | `5~ \| 5` | Tie to the same pitch |
 | `[135]` | Chord; length marks go after it, as in `[135]/` |
 
-The order is always accidental, degree, octave, length, tie: `#4'/.~`.
+The order is always accidental, degree, octave, length, tie: `#4'/.~`. A note can have up to four `/` and two `.`. A plain digit is a quarter note in every meter.
 
 **Beams.** Notes shorter than a quarter share an underline when written without a space: `5/6/` is beamed and `5/ 6/` is not. Slur brackets, markings and grace notes don't break a beam.
 
@@ -48,14 +58,16 @@ The order is always accidental, degree, octave, length, tie: `#4'/.~`.
 | `{/5}1` | Slashed grace note |
 | `1{2} \|` | Grace notes with no note after them in the bar, or before a `-`, follow the previous note |
 
-Without q, tuplets of 2 or 4 take the time of 3; 3 takes 2; 5, 6 and 7 take 4; 8 takes 6; 9 takes 8.
+Without q, tuplets of 2 or 4 take the time of 3; 3 takes 2; 5, 6 and 7 take 4; 8 takes 6; 9 takes 8. A tuplet has to end within its bar, and tuplets cannot be nested.
+
+Grace notes hold only pitches and `/`. Markings go outside the braces.
 
 ## Bars
 
 | Write | Meaning |
 |---|---|
 | `\|` `\|\|` `\|]` | Bar line, double bar, final bar |
-| `\|:` `:\|` `::` | Repeat start, repeat end, both |
+| `\|:` `:\|` `::` | Repeat start, repeat end, both. `:\|\|:` and `:\|:` also work for both |
 | `[1.` `[2.` `[1,2.` | Endings, at the start of a bar |
 
 ```jianpu
@@ -63,27 +75,44 @@ M:2/4
 |: 1 2 | (3:3/4/5/ 6 | [1. 5 - :| [2. 1 - |]
 ```
 
-Bars are checked against the meter. The first and last bars, and bars split by repeats, double bars or endings, may be short. A bar may continue on the next line if the line doesn't end in a bar line.
+Bars are checked against the meter. The first and last bars, and bars split by repeats, double bars or endings, may be short. A bar may continue on the next line if the line doesn't end in a bar line. With `M:none`, or no `M:` at all, bars can have any length.
 
 ## Markings
 
 Markings go before the note: `!name!`, or several at once with `!mp,out,1!`. Chinese names work too: `!拉,外,一!`.
 
+They can also go before a `-`. Each marking has several names; these tables give the short one and a Chinese one. [`src/decorations.ts`](../src/decorations.ts) lists them all. Unknown names are errors.
+
+**Bowing, fingers and positions**
+
 | Kind | Names |
 |---|---|
-| Bowing | `pull` `push` `trem` `stacc` `spicc` `retake` `pizz` |
-| Finger, string | `0`-`4`; `in` `out` `s1`-`s4` |
-| Position | `pos1`-`pos5` `upper` `middle` `lower` `shift` `shiftup` `shiftdown` |
-| Ornament | `su` `sd` `sr` `vib` `pvib` `tr` `da` `fermata` `accent` `harm` `aharm` |
-| Pipa, guzheng | `tan` `tiao` `gun` `lun` `banlun` `sao` `fu` `fen` `zhi` `jiao` `sha` `dai` `tuixian` `laxian` `tuo` `pi` `mo` `gou` `ti` `cuo` `xiaocuo` `yao` `gua` `guadown` `huazhi` `arp` `an` `dian` |
-| Dizi, xiao | `breath` `circ` `tu` `ktu` `dtu` `ttu` `huashe` `qizhen` `die` `zeng` `li` `lidown` `duo` `feizhi` `bo` |
-| Dynamics, tempo | `ppp` to `fff` `sfz` `cresc` `dim` `rit` `accel` `atempo` |
+| Bowing | `pull` 拉, `push` 推, `trem` 颤弓, `stacc` 顿弓, `spicc` 跳弓, `retake` 换弓, `pizz` 拨弦 |
+| Finger | `0` 空弦, `1` to `4` 一指 to 四指 |
+| String | `in` 内弦, `out` 外弦, `s1` to `s4` 一弦 to 四弦 |
+| Position | `pos1` to `pos5` 一把 to 五把, `upper` 上把, `middle` 中把, `lower` 下把, `shift` 换把, `shiftup` 上换把, `shiftdown` 下换把 |
+
+**Ornaments and techniques**
+
+| Kind | Names |
+|---|---|
+| Ornament | `su` 上滑音, `sd` 下滑音, `sr` 回滑音, `vib` 揉弦, `pvib` 压揉, `tr` 颤音, `da` 打音, `fermata` 延长, `accent` 重音, `harm` 泛音, `aharm` 人工泛音 |
+| Pipa, guzheng | `tan` 弹, `tiao` 挑, `gun` 滚, `lun` 轮指, `banlun` 半轮, `sao` 扫弦, `fu` 拂, `fen` 分, `zhi` 摭, `jiao` 绞弦, `sha` 煞音, `dai` 带起, `tuixian` 推弦, `laxian` 拉弦, `tuo` 托, `pi` 劈, `mo` 抹, `gou` 勾, `ti` 剔, `cuo` 大撮, `xiaocuo` 小撮, `yao` 摇指, `gua` 上刮, `guadown` 下刮, `huazhi` 花指, `arp` 琶音, `an` 按音, `dian` 点音 |
+| Dizi, xiao | `breath` 换气, `circ` 循环换气, `tu` 单吐, `ktu` (single tonguing on "k"), `dtu` 双吐, `ttu` 三吐, `huashe` 花舌, `qizhen` 气震音, `die` 叠音, `zeng` 赠音, `li` 上历音, `lidown` 下历音, `duo` 剁音, `feizhi` 飞指, `bo` 波音 |
+
+**Dynamics and navigation**
+
+| Kind | Names |
+|---|---|
+| Dynamics | `ppp` `pp` `p` `mp` `mf` `f` `ff` `fff` `sfz`, `cresc` 渐强, `dim` 渐弱 |
+| Tempo | `rit` 渐慢, `accel` 渐快, `atempo` 原速 |
 | Hairpins | `!<(!` … `!<)!` and `!>(!` … `!>)!`, before the first and last notes |
-| Navigation | `segno` `coda` at the start of a bar; `tocoda` `fine` `D.C.` `D.S.` `D.C. al fine` `D.S. al coda` `segue` `attacca` etc. at the end |
+| Start of a bar | `segno` `coda` |
+| End of a bar | `tocoda` `fine` `D.C.` `D.C. al fine` `D.C. al coda` `D.S.` `D.S. al fine` `D.S. al coda` `segue` `attacca`, written after the last note: `5 - !D.C. al fine!\|` |
 
-`src/decorations.ts` lists every alias. Unknown names are errors. For free text, use `"text"` above the note or `"_text"` below it.
+**Free text.** Use `"text"` above the note or `"_text"` below it.
 
-**Shorthands.** `v` pull, `u` push, `T` trill, `H` fermata, `S` segno, `O` coda. `U:` defines your own, using any letter except `b` and `x`:
+**Shorthands.** `v` pull, `u` push, `T` trill, `H` fermata, `S` segno, `O` coda. `U:` defines your own for the lines after it, using any letter except `b` and `x`:
 
 ```jianpu
 U:m = !out,vib!
@@ -97,19 +126,31 @@ M:4/4
 |---|---|
 | `T:` | Title; further `T:` lines are subtitles |
 | `C:` `Z:` | Composer (repeatable); arranger |
-| `K:` | Key, the pitch of 1: `K:G`, `K:Bb`, `K:1=G` |
-| `M:` | Meter: `M:4/4`, or `M:none` for free rhythm |
-| `Q:` | Tempo: `Q:84`, `Q:1/8=120`, `Q:"Andante" 72` |
-| `I:` | Settings: `I:instrument erhu`, `I:strings 5-2` |
+| `K:` | Key, the pitch of 1: `K:G`, `K:Bb`, `K:1=G`. There are no minor keys: for A minor write `K:C`. Default C |
+| `M:` | Meter: `M:4/4`, or `M:none` for free rhythm. `M:C` is 4/4 and `M:C\|` is 2/2 |
+| `Q:` | Tempo: `Q:84`, `Q:1/8=120`, `Q:"Andante" 72`. The number counts quarter notes unless you write another beat |
+| `I:` | [Settings](#settings): `I:instrument erhu`, `I:strings 5-2` |
 | `U:` | Shorthand |
-| `V:` | Voice: following lines belong to it |
+| `V:` | [Voice](#voices): following lines belong to it |
 | `P:` `N:` | Section heading; note printed as text |
-| `w:` | Lyrics for the line above |
-| `q:` | Guqin 减字 for the line above |
+| `w:` | [Lyrics](#lyrics) for the line above |
+| `q:` | [Guqin 减字](#guqin-减字) or [shakuhachi fingerings](#shakuhachi-fingerings) for the line above |
 | `X:` | Accepted and ignored |
 | `%` | Comment to the end of the line; write `\%` for a percent sign in a field |
 
 `K:`, `M:` and `Q:` can change mid-piece, on their own line or inline: `1 2 [K:D] 3 4`.
+
+### Settings
+
+These apply to the whole score. Write them before the music.
+
+| Setting | Effect |
+|---|---|
+| `I:instrument` | Printed under the title. `erhu`, `pipa`, `guzheng`, `dizi`, `xiao`, `guqin` and `shakuhachi` are shown in Chinese. `shakuhachi` also makes `q:` lines hold fingerings, and `guzheng` leaves the bar lines open between voices, as between two hands |
+| `I:strings` | Tuning. For guqin, seven digits set the pitch of the strings |
+| `I:flute` | Length of a shakuhachi, such as `1.8尺`, which sets its pitch |
+| `I:school` | `kinko` or `tozan`, for shakuhachi |
+| `I:fingering` | Text printed with the settings above, such as the fingering of a dizi |
 
 ## Lyrics
 
@@ -123,6 +164,28 @@ M:4/4
 w: Twin-kle twin-kle | lit-tle star
 w: 一闪一闪亮晶晶
 ```
+
+## Voices
+
+`V:` gives a voice an id and, if you like, a name. Write it on its own line, or as `[V:id]` at the start of a line of music.
+
+```jianpu
+V:1 name="二胡"
+V:2 name="扬琴"
+M:2/4
+[V:1] 1 2 | 3 - |
+[V:2] [135] 0 | [135] - |
+```
+
+Voices are drawn one above the other in each system, with the beats lined up. They are matched by bar number, so every voice needs the same number of bars. You can write them in turns, as above, or one whole voice after the other.
+
+- Systems end where the first voice's lines end.
+- A voice with no music in a system is left out of it. Write rests to keep it there.
+- Key and tempo changes, endings and signs such as D.C. are written in every voice they apply to, but shown once if they are the same.
+- A repeat sign or double bar in one voice is drawn in all of them.
+- A heading (`P:`) goes before the bar that follows it, and a remark (`N:`) after the bar before it. Headings repeated for each voice are shown once.
+- Bar lines run through all voices, except below a voice with lyrics and between the two hands of a guzheng (`I:instrument guzheng`).
+- The 减字-only and shakuhachi views show the voices one after the other.
 
 ## Guqin 减字
 
@@ -219,26 +282,6 @@ The `shakuhachi` view shows the kana alone, in columns read from the right. Note
 - **Tozan** draws a line at the right for every beat, doubled for quarter-beats, and rules off the bars.
 - With `M:none`, the line under a kana shows how long to hold it.
 - Lyrics are left out, and a slur is only drawn if it stays within a bar.
-
-## Voices
-
-```jianpu
-V:1 name="二胡"
-V:2 name="扬琴"
-M:2/4
-[V:1] 1 2 | 3 - |
-[V:2] [135] 0 | [135] - |
-```
-
-Voices are drawn one above the other in each system, with the beats lined up. They are matched by bar number, so every voice needs the same number of bars. You can write them in turns, as above, or one whole voice after the other.
-
-- Systems end where the first voice's lines end.
-- A voice with no music in a system is left out of it. Write rests to keep it there.
-- Key and tempo changes, endings and signs such as D.C. are written in every voice they apply to, but shown once if they are the same.
-- A repeat sign or double bar in one voice is drawn in all of them.
-- A heading (`P:`) goes before the bar that follows it, and a remark (`N:`) after the bar before it. Headings repeated for each voice are shown once.
-- Bar lines run through all voices, except below a voice with lyrics and between the two hands of a guzheng (`I:instrument guzheng`).
-- The 减字-only and shakuhachi views show the voices one after the other.
 
 ## Differences from ABC
 

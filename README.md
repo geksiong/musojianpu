@@ -1,39 +1,89 @@
 # musojianpu
 
-A jianpu (简谱, numbered notation) text format, parser and SVG renderer, with no runtime dependencies.
+A text format for jianpu (简谱, numbered notation), with a parser and an SVG renderer in TypeScript. It has no runtime dependencies.
 
-- [Syntax](docs/syntax.md)
+![A duet for erhu and yangqin, drawn from examples/duet.jianpu](examples/duet.svg)
+
+It covers:
+
+- melodies, chords, lyrics and several voices, with fingerings and other markings for erhu, pipa, guzheng, dizi and xiao
+- guqin 减字, under the notes or alone in rows or columns
+- shakuhachi fingerings of the Kinko and Tozan schools
+- pages for printing
+
+## Documentation
+
+- [Syntax](docs/syntax.md): how to write a score
+- [API](docs/api.md): functions, options, the parsed score, SVG classes and diagnostics
+- [`examples/`](examples): complete scores (`.jianpu`) with their drawings (`.svg`)
+
+## Install
+
+The package is not on npm. Install it from GitHub, which also builds it:
+
+```sh
+npm install github:geksiong/musojianpu
+```
+
+It is an ES module.
+
+## Quick start
 
 ```ts
 import { parse, render } from 'musojianpu';
 
-const score = parse('T:Example\nK:G\nM:4/4\n| v3 3/5/ (6/1\'/) 5 | 5 - - - |]');
-score.diagnostics;                          // problems with line and column; parse() never throws
-const svg = render(score, { width: 800 });  // an SVG document as a string
+const score = parse(`T:Example
+K:G
+M:4/4
+| v3 3/5/ (6/1'/) 5 | 5 - - - |]`);
+
+for (const d of score.diagnostics) {
+  console.warn(`${d.line}:${d.column} ${d.severity}: ${d.message}`);
+}
+
+const svg = render(score, { width: 800 }); // an SVG document as a string
 ```
 
-Each note is a `<g class="mj-event">` with `data-id`, `data-start` and `data-end`, the last two being offsets into the source text. Use them for click handling, selection and playback highlighting. See `RenderOptions` for colours and what to show.
+`parse()` never throws. It reports problems in `diagnostics` and still reads the rest of the score.
 
-`renderPages(score, options)` returns an array of SVG documents for printing, one per page. Pages end between lines of music. `pageHeight` defaults to the proportions of A4. If the last page has little on it, everything is drawn up to 12% smaller to save that page; `tighten: false` turns this off.
+For printing, `renderPages(score)` returns an array of SVG documents, one per page, in the proportions of A4.
 
-Scores with several voices (`V:`) are drawn with the voices one above the other and the beats lined up.
+## Views
 
-For guqin, `view: 'jianzi'` draws the 减字 alone in rows, and `view: 'jianzi-vertical'` in ruled columns from right to left. Both leave out rhythm, dynamics and lyrics.
+`render` and `renderPages` take a `view` option:
 
-For shakuhachi, `view: 'shakuhachi'` draws the kana in columns, the way the Kinko and Tozan schools print them, with the rhythm. `school: 'kinko' | 'tozan'` picks the signs and converts between them if needed.
+| `view` | Draws | Needs |
+|---|---|---|
+| `'jianpu'` (default) | Numbered notation, with any 减字 or fingerings under the notes | |
+| `'jianzi'` | 减字 alone, in rows | A score with 减字 |
+| `'jianzi-vertical'` | 减字 alone, in ruled columns from right to left | A score with 减字 |
+| `'shakuhachi'` | Kana in columns, as the Kinko or Tozan school prints them | `I:instrument shakuhachi` |
 
-减字 are drawn with the JianZiPu font, which is not part of the JavaScript. The package has it at `musojianpu/fonts/JianZiPu.ttf`. Either load it in your page under the name `JianZiPu`, or pass its URL as the `jianziFont` option to `render`. With a `data:` URL the SVG works on its own, about 750 KB larger. The font is by Nancy Yi Liang / Nellodee LLC, under the SIL Open Font License (`fonts/JianZiPu-OFL.txt`).
+If a score does not have what the view needs, it is drawn as jianpu.
 
-`convertLegacy(oldText)` translates scores from musobuddy's original notation. It returns `{ text, problems }`; a problem marked `error` means some music could not be carried over.
+## Fonts
 
-`respellShakuhachi(score, school)` gives the `q:` tokens in the signs of the other school, by note id, and `shakuhachiRegisters(score)` the register each fingered note is in. `shiftFingerings(score, steps)` moves guqin 减字 and shakuhachi fingerings by steps of the scale.
+**减字** need the JianZiPu font, which comes with the package but is not in the JavaScript. Without it they show up as Latin letters and numbers. Do one of these:
 
-`examples/` holds musobuddy's sample scores, converted and rendered, and a duet.
+- Load `musojianpu/fonts/JianZiPu.ttf` in your page under the name `JianZiPu`.
+- Pass its URL as the `jianziFont` option. A browser does not load the font this way when the SVG is shown in an `<img>`.
+- Pass it as a `data:` URL in `jianziFont`. The SVG then works anywhere, but is about 750 KB larger.
 
-Text uses the viewer's fonts, so Chinese text needs a Chinese font installed.
+**Other text** uses the viewer's fonts, so Chinese and Japanese text needs a font for that language installed.
 
-`npm test`, `npm run typecheck`, `npm run build`
+## Development
+
+```sh
+npm install         # also builds dist
+npm test            # run the tests
+npm run typecheck   # check types in src and test
+npm run build       # compile src to dist
+```
+
+The tests need Node.js 22.12 or later, 24, or 26 and up.
+
+Parsing starts in `src/parser.ts` and drawing in `src/render.ts`. `src/types.ts` describes the parsed score that connects them.
 
 ## License
 
-MIT, see `LICENSE`. The JianZiPu font in `fonts/` has its own license, the SIL Open Font License (`fonts/JianZiPu-OFL.txt`).
+MIT, see [`LICENSE`](LICENSE). The JianZiPu font in `fonts/` is by Nancy Yi Liang / Nellodee LLC and has its own license, the SIL Open Font License ([`fonts/JianZiPu-OFL.txt`](fonts/JianZiPu-OFL.txt)).
