@@ -83,7 +83,9 @@ export function wrapText(value: string, size: number, width: number): string[] {
 export function plainDigits(pitches: Pitch[], centre: number, baseline: number, color: string): string {
   return pitches.map((p, i) => {
     const x = centre + (i - (pitches.length - 1) / 2) * DIGIT_WIDTH;
-    const sign = p.accidental && { '#': '♯', '##': '♯♯', b: '♭', bb: '♭♭', '=': '♮' }[p.accidental];
+    // The note that a sign is carried over from may not be there to see.
+    const accidental = p.accidental ?? p.carried;
+    const sign = accidental && { '#': '♯', '##': '♯♯', b: '♭', bb: '♭♭', '=': '♮' }[accidental];
     return text(x, baseline, String(p.degree), { size: 18, color, anchor: 'middle' }) +
       (sign ? text(x - 5, baseline - 8, sign, { size: 10, color, anchor: 'end' }) : '') +
       Array.from({ length: Math.abs(p.octave) }, (_, n) =>

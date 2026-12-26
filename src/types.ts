@@ -11,7 +11,10 @@ export type Accidental = '#' | 'b' | '=' | '##' | 'bb';
 export interface Pitch {
   degree: number; // 1-7
   octave: number; // 0 = middle, positive = dots above, negative = dots below
+  /** The sign in front of the digit. */
   accidental?: Accidental;
+  /** A sign that still counts here without being repeated: from earlier in the bar, or from the note this one is tied to. */
+  carried?: Accidental;
 }
 
 export type DecorationCategory =

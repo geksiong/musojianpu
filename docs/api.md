@@ -32,6 +32,8 @@ A line of music has `measures`, and a measure has `items`:
 | `extension` | A `-` |
 | `change` | A new key, meter or tempo |
 
+A pitch has the `accidental` that is written, or `carried` if one from earlier in the bar still counts. It sounds with `accidental ?? carried`.
+
 Notes and extensions have an `id`, a `source` range (offsets into the text) and a `duration` in quarter notes. Durations are exact fractions, `[numerator, denominator]`: an eighth note is `[1, 2]`.
 
 For example, to list all notes:
@@ -126,7 +128,6 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - Repeats, endings and signs such as D.C. al fine are played out, so an `id` can come up more than once. After D.C. or D.S., repeats are not taken again and only the last ending is played.
 - Tied notes are one entry in `notes`, with the `id` of the first.
 - Dynamics, hairpins, accents, fermatas, staccato (`stacc`, `spicc`) and grace notes are played. Other ornaments and techniques, slides, `rit`, `accel`, `cresc` and `dim` are not.
-- An accidental counts only for the note it is written on, not for the rest of the bar.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

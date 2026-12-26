@@ -12,7 +12,7 @@ const shift = (q: string, steps: number, header = GUQIN) => {
 };
 const semitones = (p: Pitch, steps = 0) => {
   const at = p.octave * 7 + p.degree - 1 + steps;
-  return 12 * Math.floor(at / 7) + [0, 2, 4, 5, 7, 9, 11][((at % 7) + 7) % 7]! + (p.accidental === '#' ? 1 : p.accidental === 'b' ? -1 : 0);
+  return 12 * Math.floor(at / 7) + [0, 2, 4, 5, 7, 9, 11][((at % 7) + 7) % 7]! + ({ '#': 1, '##': 2, b: -1, bb: -2, '=': 0 }[p.accidental ?? p.carried ?? '=']);
 };
 
 describe('moving signs by steps of the scale', () => {

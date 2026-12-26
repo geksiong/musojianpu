@@ -25,18 +25,18 @@ describe('shakuhachi fingerings', () => {
   // K:C, so the digits are the notes C4 to B4 without dots.
   it.each([
     ['ロ ツ レ ウ チ リ', "2 4 5 #5 6 1'"],
-    ['ロメ ロ大メ ツメ ツ中メ レメ チメ リメ リ中メ', '#1 1 b3 3 #4 #5 b7 7'],
+    ['ロメ ロ大メ ツメ ツ中メ レメ チメ リメ リ中メ', '#1 =1 b3 =3 #4 #5 b7 =7'],
     ['甲ロ ツ レ チ ヒメ ヒ 五のヒ', "2' 4' 5' 6' b7' 1'' 2''"],
     ['リ ヒ リ ロ', "1' 1'' 1' 2"],
-    ['甲ル 三のハ 四のハ 大甲ツ', "5' b3'' 3'' 4''"]
+    ['甲ル 三のハ 四のハ 大甲ツ', "5' b3'' =3'' 4''"]
   ])('琴古 %s', (q, expected) => {
     expect(sounds(q)).toBe(expected);
     expect(codes(score(q))).toEqual([]);
   });
   it.each([
     ['ロ ツ レ チ ハ', "2 4 5 6 1'"],
-    ['ツ半 ツメ レ半 チ半 ハ半 ハメ', 'b3 3 #4 #5 b7 7'],
-    ['甲ハ ピ半 ピ タ 四', "1'' #1'' 2'' b3'' 3''"]
+    ['ツ半 ツメ レ半 チ半 ハ半 ハメ', 'b3 =3 #4 #5 b7 =7'],
+    ['甲ハ ピ半 ピ タ 四', "1'' #1'' 2'' b3'' =3''"]
   ])('都山 %s', (q, expected) => {
     expect(sounds(q, TOZAN)).toBe(expected);
     expect(codes(score(q, TOZAN))).toEqual([]);

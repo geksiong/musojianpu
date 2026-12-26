@@ -1,7 +1,6 @@
 /** Works out what a score sounds like: which notes, when and how loud, with repeats played out. */
 import { add, compare, frac, toNumber, type Fraction } from './fraction.js';
 import { fluteTonic, tonic, toMidi } from './jianzi.js';
-import { isShakuhachi } from './shakuhachi.js';
 import type { GraceGroup, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
 import { joinBars } from './voices.js';
 
@@ -115,7 +114,9 @@ function middleOne(key: string, instrument = ''): number {
 
 function readVoice(score: Score, id: string): VoiceMusic {
   const { settings, key: firstKey } = score.header;
-  const instrument = isShakuhachi(settings.instrument) ? undefined : settings.instrument;
+  // 减字 are for the guqin, even if the score does not name it.
+  const hasJianzi = score.blocks.some(b => b.kind === 'music' && b.voice === id && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
+  const instrument = settings.instrument ?? (hasJianzi ? 'guqin' : undefined);
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
   const position = new Map<string, number>();

@@ -45,6 +45,8 @@ A line that starts with a letter and a colon is a [field](#fields); any other li
 
 The order is always accidental, degree, octave, length, tie: `#4'/.~`. A note can have up to four `/` and two `.`. A plain digit is a quarter note in every meter.
 
+**Accidentals** last until the end of the bar, for the same digit in the same octave: in `#4 4 4'` the first two are sharp and the third is not. `=` ends one early. A tie takes its accidental across the bar line, but only for the tied note. A key change inside a bar ends them all.
+
 **Beams.** Notes shorter than a quarter share an underline when written without a space: `5/6/` is beamed and `5/ 6/` is not. Slur brackets, markings and grace notes don't break a beam.
 
 ## Groups

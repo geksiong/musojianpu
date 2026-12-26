@@ -638,8 +638,11 @@ class Parser {
     if (extra) this.report('warning', 'jianzi-overflow', `This line has ${extra} more ${what} than notes`, source);
   }
 
-  /** Gives `x` notes their pitches. Waits for the whole score, because q: lines come after the music they belong to. */
-  private resolveJianzi() {
+  /**
+   * Gives `x` notes their pitches, and works out how far accidentals reach. Waits for the whole score, because q: lines
+   * come after the music they belong to.
+   */
+  private resolvePitches() {
     const { key: firstKey, settings } = this.header;
     for (const { id } of this.voices) {
       const reader = new JianziReader();
@@ -647,35 +650,48 @@ class Parser {
       const open = openStrings(settings.strings, firstKey);
       let key = firstKey;
       let tied: Note | undefined;
+      const accidentals = new Accidentals();
+      let bar: number | undefined;
       for (const block of this.blocks) {
         if (block.kind !== 'music' || block.voice !== id) continue;
-        for (const item of block.measures.flatMap(m => m.items)) {
-          if (item.kind === 'change') key = item.key ?? key;
-          if (item.kind !== 'note') continue;
-          if (item.jianzi && reader.isUnclear(item.jianzi)) {
-            const [firstOpen, secondOpen] = item.jianzi.text.split(/[,，]/).map(spellOutPinch).find(Boolean) ?? ['撮三｜名十六', '撮名十三｜六'];
-            this.report('warning', 'unclear-pinch',
-              `"${item.jianzi.text}" does not say which string is stopped. Write ${firstOpen} if it is the second one (assumed here), or ${secondOpen} if it is the first`,
-              this.jianziAt.get(item.jianzi) ?? item.source);
-          }
-          const blown = item.shakuhachi && flute?.read(item.shakuhachi);
-          const sounding = blown !== undefined ? toPitches([blown], key, fluteTonic(key))
-            : item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
-          if (item.placeholder) {
-            item.pitches = sounding.length ? sounding : !item.jianzi && !item.shakuhachi && tied ? tied.pitches.map(p => ({ ...p })) : [];
-            if (!item.pitches.length) {
-              this.report('warning', 'unknown-pitch', item.jianzi
-                ? `"${item.jianzi.text}" does not say which string or 徽 to play`
-                : item.shakuhachi ? `"${item.shakuhachi.text}" does not name a fingering`
-                  : `This x needs ${flute ? 'a fingering' : '减字'} in a q: line to have a pitch`, item.source);
+        for (const m of block.measures) {
+          // A bar can go on in the next line.
+          if (m.number !== bar) accidentals.clear();
+          bar = m.number;
+          for (const item of m.items) {
+            if (item.kind === 'change' && item.key) {
+              key = item.key;
+              accidentals.clear();
             }
+            if (item.kind !== 'note') continue;
+            if (item.jianzi && reader.isUnclear(item.jianzi)) {
+              const [firstOpen, secondOpen] = item.jianzi.text.split(/[,，]/).map(spellOutPinch).find(Boolean) ?? ['撮三｜名十六', '撮名十三｜六'];
+              this.report('warning', 'unclear-pinch',
+                `"${item.jianzi.text}" does not say which string is stopped. Write ${firstOpen} if it is the second one (assumed here), or ${secondOpen} if it is the first`,
+                this.jianziAt.get(item.jianzi) ?? item.source);
+            }
+            const blown = item.shakuhachi && flute?.read(item.shakuhachi);
+            const sounding = blown !== undefined ? toPitches([blown], key, fluteTonic(key))
+              : item.jianzi ? toPitches(reader.read(item.jianzi, open), key) : [];
+            if (item.placeholder) {
+              item.pitches = sounding.length ? sounding : !item.jianzi && !item.shakuhachi && tied ? tied.pitches.map(p => ({ ...p })) : [];
+              if (!item.pitches.length) {
+                this.report('warning', 'unknown-pitch', item.jianzi
+                  ? `"${item.jianzi.text}" does not say which string or 徽 to play`
+                  : item.shakuhachi ? `"${item.shakuhachi.text}" does not name a fingering`
+                    : `This x needs ${flute ? 'a fingering' : '减字'} in a q: line to have a pitch`, item.source);
+              }
+            }
+            if (tied && (tied.placeholder || item.placeholder) && tied.pitches.length && item.pitches.length &&
+              !item.pitches.some(p => tied!.pitches.some(q => p.degree === q.degree && p.octave === q.octave))) {
+              tied.tie = false;
+              this.report('warning', 'bad-tie', 'A tie "~" must lead to the same pitch; use ( ) for a slur', tied.source);
+            }
+            item.graceBefore?.notes.forEach(n => accidentals.settle([n]));
+            accidentals.settle(item.pitches, { tied: tied?.tie ? tied.pitches : [], derived: item.placeholder });
+            item.graceAfter?.notes.forEach(n => accidentals.settle([n]));
+            tied = item.tie ? item : undefined;
           }
-          if (tied && (tied.placeholder || item.placeholder) && tied.pitches.length && item.pitches.length &&
-            !item.pitches.some(p => tied!.pitches.some(q => p.degree === q.degree && p.octave === q.octave))) {
-            tied.tie = false;
-            this.report('warning', 'bad-tie', 'A tie "~" must lead to the same pitch; use ( ) for a slur', tied.source);
-          }
-          tied = item.tie ? item : undefined;
         }
       }
     }
@@ -695,7 +711,7 @@ class Parser {
       }
       this.checkBars(vs.bars);
     }
-    this.resolveJianzi();
+    this.resolvePitches();
   }
 
   private checkBars(bars: Bar[]) {
@@ -717,6 +733,37 @@ const soundingNotes = (line: MusicLine) => line.measures.flatMap((m, bar) =>
   m.items.filter((x): x is Note => x.kind === 'note' && !isRest(x)).map(note => ({ note, bar })));
 
 // ---- Pitches ----
+
+/** The accidentals of a bar. Each counts for its digit in the same octave until the bar ends. */
+class Accidentals {
+  private inForce = new Map<string, Accidental>();
+
+  clear() {
+    this.inForce.clear();
+  }
+
+  /**
+   * Marks pitches that a sign carries over to. `derived` pitches come from tablature and have every sign they would
+   * need alone; they lose those that are in force already, and gain naturals.
+   */
+  settle(pitches: Pitch[], { tied = [], derived = false }: { tied?: Pitch[]; derived?: boolean } = {}) {
+    // The notes of a chord do not affect each other.
+    const before = new Map(this.inForce);
+    for (const p of pitches) {
+      const id = `${p.degree}/${p.octave}`;
+      const held = tied.find(t => t.degree === p.degree && t.octave === p.octave);
+      const current = (held ? held.accidental ?? held.carried : before.get(id)) ?? '=';
+      if (derived) {
+        const wanted = p.accidental ?? p.carried ?? '=';
+        delete p.accidental;
+        delete p.carried;
+        if (wanted !== current) p.accidental = wanted;
+      }
+      if (p.accidental) this.inForce.set(id, p.accidental);
+      else if (current !== '=') p.carried = current;
+    }
+  }
+}
 
 function toPitch(accidental: string | undefined, degree: string, marks: string): Pitch {
   let octave = 0;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { convertLegacy, JianziFont, parse, render, spellJianzi, type Note, type Score } from '../src/index.js';
+import { convertLegacy, JianziFont, parse, playback, render, spellJianzi, type Note, type Score } from '../src/index.js';
 import { openStrings } from '../src/jianzi.js';
 
 const notes = (s: Score): Note[] =>
@@ -137,6 +137,18 @@ describe('pitch of x notes', () => {
     expect(codes(parse('K:F\nx~ x\nq: 散勾三 散勾四'))).toEqual(['bad-tie']);
     const s = parse('K:F\n[V:1] x\nq: 名九勾六\n[V:2] x\nq: 勾六');
     expect(notes(s).map(show)).toEqual(["2'", '']);
+  });
+  it('leaves out signs that are in force already, and cancels them where needed', () => {
+    const pitches = (text: string) => notes(parse(text)).map(show).join(' ');
+    // 大七九挑七 is #4', and 大八四挑七 is 4'.
+    expect(sounds('大七九挑七 挑七 大八四挑七 挑七')).toBe("#4' 4' =4' 4'");
+    expect(pitches("K:F\n#4' x | x\nq: _ 大七九挑七 | 大七九挑七")).toBe("#4' 4' #4'");
+    expect(pitches('K:F\nM:1/4\nx~ | x x |\nq: 大七九挑七 _ 大七九挑七')).toBe("#4' 4' #4'");
+    const midi = (text: string) => playback(parse(text)).notes.map(n => n.midi);
+    expect(midi('K:F\nx x x x\nq: 大七九挑七 挑七 大八四挑七 挑七')).toEqual([59, 59, 58, 58]);
+  });
+  it('shows a carried sign on digits among 减字', () => {
+    expect(render(parse("K:F\nx 4'\nq: 大七九挑七 _"), { view: 'jianzi' })).toContain('♯');
   });
   it('agrees with the jianpu written in the old sample', () => {
     const { text, problems } = convertLegacy(readFileSync(new URL('fixtures/legacy/guqin-dual.txt', import.meta.url), 'utf8'));

@@ -20,6 +20,23 @@ describe('pitch', () => {
     expect(midi('K:G\n1 [K:D] 1 5,')).toEqual([67, 62, 57]);
     expect(midi('[135]').sort()).toEqual([60, 64, 67]);
   });
+  it.each([
+    ['lasts until the end of the bar', '#4 4 | 4', [66, 66, 65]],
+    ['holds in the same octave only', "#4 4' 4", [66, 77, 66]],
+    ['can be cancelled or changed', '#4 =4 4 b4 4', [66, 65, 65, 64, 64]],
+    ['goes on in the next line within a bar', 'M:4/4\n#4 4\n4 4 | 4', [66, 66, 66, 66, 65]],
+    ['ends with a key change', '#4 [K:D] 4', [66, 67]],
+    ['does not affect the rest of its chord', '[#44] 4', [66, 65, 66]],
+    ['counts from and for grace notes', '{#4}5 4 {4}5', [66, 67, 66, 66, 67]],
+    ['starts afresh when a bar is repeated', '4 #4 :|', [65, 66, 65, 66]]
+  ])('an accidental %s', (_, text, expected) => expect(midi(text)).toEqual(expected));
+  it('ties an accidental across the bar line, for the tied note alone', () => {
+    const { notes } = play('#4~ | 4 4 |');
+    expect(notes.map(n => [n.midi, n.start, n.duration])).toEqual([[66, 0, 2], [65, 2, 1]]);
+  });
+  it('keeps the accidentals of voices apart', () => {
+    expect(play('[V:1] #4 4 |\n[V:2] 0 4 |').notes.map(n => n.midi)).toEqual([66, 66, 65]);
+  });
   it('uses the register of the instrument', () => {
     expect(midi('I:instrument erhu\nK:G\n5, 2')).toEqual([62, 69]); // the open strings D4 and A4
     expect(midi('I:instrument dizi\nK:D\n1')).toEqual([74]);
