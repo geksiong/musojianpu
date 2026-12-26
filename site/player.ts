@@ -1,7 +1,8 @@
 /** Plays a score with sounds made on the spot, without samples. */
 import type { Playback, PlaybackNote, Score } from '../src/index.js';
 
-type Timbre = 'plucked' | 'bowed' | 'blown';
+/** `ringing` is the guqin, whose strings sound long enough to slide along. */
+type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
 
 const AHEAD = 0.25;
 const LEAD_IN = 0.08;
@@ -11,16 +12,18 @@ export function timbreOf(score: Score, voice: string): Timbre {
   for (const hint of [`${voice} ${name ?? ''}`, score.header.settings.instrument ?? '']) {
     if (/erhu|huqin|gaohu|zhonghu|banhu|jinghu|胡|violin|cello|提琴/i.test(hint)) return 'bowed';
     if (/dizi|xiao|flute|shakuhachi|suona|sheng|笛|[箫簫]|尺八|[唢嗩]|笙|voice|vocal|[唱声聲]/i.test(hint)) return 'blown';
-    if (/guqin|guzheng|pipa|yangqin|ruan|liuqin|琴|[筝箏]|琵琶|阮/i.test(hint)) return 'plucked';
+    if (/guqin|古琴|七弦琴/i.test(hint)) return 'ringing';
+    if (/guzheng|pipa|yangqin|ruan|liuqin|琴|[筝箏]|琵琶|阮/i.test(hint)) return 'plucked';
   }
-  return 'plucked';
+  const jianzi = score.blocks.some(b => b.kind === 'music' && b.voice === voice && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
+  return jianzi ? 'ringing' : 'plucked';
 }
 
 export class Player {
   private context?: AudioContext;
   private bus?: GainNode;
   private timer = 0;
-  private strings = new Map<number, { buffer: AudioBuffer; frequency: number }>();
+  private strings = new Map<string, { buffer: AudioBuffer; frequency: number }>();
   private noise?: AudioBuffer;
   private music?: Playback;
   private timbres = new Map<string, Timbre>();
@@ -93,9 +96,10 @@ export class Player {
     const out = context.createGain();
     out.connect(this.bus!);
     const timbre = this.timbres.get(note.voice);
-    if (timbre === 'plucked') {
-      const { buffer, frequency: own } = this.string(note.midi);
+    if (timbre === 'plucked' || timbre === 'ringing') {
+      const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing');
       const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
+      this.bend(source.playbackRate, note, at, frequency / own);
       const end = at + duration + 0.25;
       out.gain.setValueAtTime(loudness * 0.9, at);
       out.gain.setTargetAtTime(0, at + duration, 0.1);
@@ -106,7 +110,7 @@ export class Player {
     }
 
     const bowed = timbre === 'bowed';
-    const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 2);
+    const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 4);
     const peak = loudness * (bowed ? 0.2 : 0.34);
     const end = at + duration;
     out.gain.setValueAtTime(0, at);
@@ -114,6 +118,7 @@ export class Player {
     out.gain.setTargetAtTime(peak * 0.82, at + attack, 0.3);
     out.gain.setTargetAtTime(0, Math.max(at + attack, end - 0.02), 0.03);
     const tone = new OscillatorNode(context, { type: bowed ? 'sawtooth' : 'triangle', frequency });
+    this.bend(tone.frequency, note, at, frequency);
     const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * (bowed ? 5 : 4)), Q: 0.8 });
     tone.connect(filter).connect(out);
     if (duration > 0.35) {
@@ -137,26 +142,36 @@ export class Player {
     tone.stop(end + 0.3);
   }
 
+  /** Moves a frequency or speed along with a slide. */
+  private bend(parameter: AudioParam, note: PlaybackNote, at: number, value: number) {
+    note.bend?.forEach((point, i) => {
+      const bent = value * 2 ** (point.semitones / 12);
+      if (!i) parameter.setValueAtTime(bent, at);
+      parameter.exponentialRampToValueAtTime(bent, at + point.at / this.rate);
+    });
+  }
+
   /** A plucked string by Karplus and Strong: a burst of noise that goes round and loses its edge. */
-  private string(midi: number) {
-    let string = this.strings.get(midi);
+  private string(midi: number, ringing: boolean) {
+    const id = `${midi}${ringing}`;
+    let string = this.strings.get(id);
     if (!string) {
       const rate = this.context!.sampleRate;
       const frequency = 440 * 2 ** ((midi - 69) / 12);
       const period = Math.max(2, Math.round(rate / frequency - 0.5));
-      const buffer = this.context!.createBuffer(1, Math.round(rate * 3.5), rate);
+      const buffer = this.context!.createBuffer(1, rate * (ringing ? 8 : 4), rate);
       const data = buffer.getChannelData(0);
       let last = 0;
       for (let i = 0; i < period; i++) data[i] = last = last * 0.45 + (Math.random() * 2 - 1) * 0.55;
       let mean = 0;
       for (let i = 0; i < period; i++) mean += data[i]! / period;
       for (let i = 0; i < period; i++) data[i]! -= mean;
-      const keep = 0.001 ** (1 / (frequency * Math.min(6, 900 / frequency + 1.2)));
+      const keep = 0.001 ** (1 / (frequency * (ringing ? 14 : Math.min(6, 900 / frequency + 1.2))));
       for (let i = period; i < data.length; i++) data[i] = keep * 0.5 * (data[i - period]! + (data[i - period - 1] ?? 0));
       let top = 0;
       for (const v of data) top = Math.max(top, Math.abs(v));
       for (let i = 0; i < data.length; i++) data[i]! *= 0.7 / top;
-      this.strings.set(midi, string = { buffer, frequency: rate / (period + 0.5) });
+      this.strings.set(id, string = { buffer, frequency: rate / (period + 0.5) });
     }
     return string;
   }

@@ -119,7 +119,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), and `grace` for grace notes |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, and `bend` for slides |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
 | `duration` | Length of the whole in seconds |
 
@@ -127,14 +127,18 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 - Repeats, endings and signs such as D.C. al fine are played out, so an `id` can come up more than once. After D.C. or D.S., repeats are not taken again and only the last ending is played.
 - Tied notes are one entry in `notes`, with the `id` of the first.
-- Dynamics, hairpins, accents, fermatas, staccato (`stacc`, `spicc`) and grace notes are played. Other ornaments and techniques, slides, `rit`, `accel`, `cresc` and `dim` are not.
+- Dynamics, hairpins, accents, fermatas, staccato (`stacc`, `spicc`) and grace notes are played.
+- A trill (`tr`) is a row of short notes that alternate with the next note of the major scale above. A tremolo (`trem`, `lun`, `yao`, `gun`) is a row of short repeated notes, and `banlun` one that stops after a moment. All of them have the `id` of the written note.
+- Slides are in `bend`, a list of points `{ at, semitones }`: how far the sound is from `midi`, `at` seconds from the start of the note. It moves evenly between points and stays at the last. `su` slides in from the pentatonic note below, `sd` from the one above, and `sr` goes up to it and back.
+- 减字 slide too: `绰` and `注` into the note, `进复` and `退复` away and back, and `上` and `下` to another 徽. A token without a stroke, such as `上七六` or `吟`, continues the note before it, under that note's `id`. For shakuhachi, `ナヤシ`, `スリ上`, `スリ下`, `メリ込`, `ソリ` and `オトシ` slide.
+- Other ornaments and techniques, such as `vib`, `da`, `gua` and `li`, are not played, nor are `rit`, `accel`, `cresc` and `dim`.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts
 const { notes, events } = playback(score);
 const now = context.currentTime;
 for (const { midi, start, duration } of notes) {
-  const tone = new OscillatorNode(context, { frequency: 440 * 2 ** ((midi - 69) / 12) });
+  const tone = new OscillatorNode(context, { frequency: 440 * 2 ** ((midi - 69) / 12) }); // without bend
   tone.connect(context.destination);
   tone.start(now + start);
   tone.stop(now + start + duration);

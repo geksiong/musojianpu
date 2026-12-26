@@ -1,11 +1,11 @@
 /** Works out what a score sounds like: which notes, when and how loud, with repeats played out. */
 import { add, compare, frac, toNumber, type Fraction } from './fraction.js';
-import { fluteTonic, tonic, toMidi } from './jianzi.js';
-import type { GraceGroup, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
+import { fluteTonic, JianziReader, openStrings, stoppedInterval, tonic, toMidi, type HeldString } from './jianzi.js';
+import type { GraceGroup, JianziActionName, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
 import { joinBars } from './voices.js';
 
 export interface PlaybackNote {
-  /** The note in the score. A tied note sounds on under the id of the first one. */
+  /** The note in the score. Notes that are tied, or reached by sliding along a guqin string, sound on under the id of the first one. */
   id: string;
   voice: string;
   /** In seconds. */
@@ -15,6 +15,14 @@ export interface PlaybackNote {
   /** 1 to 127, as in MIDI. */
   velocity: number;
   grace?: true;
+  /** For slides: how far the sound is from `midi`, in order of time. It moves evenly from point to point, and stays at the last. */
+  bend?: BendPoint[];
+}
+
+export interface BendPoint {
+  /** Seconds from the start of the note. */
+  at: number;
+  semitones: number;
 }
 
 /** A note, rest or `-` as playback passes it, for highlighting. Comes back once for every time it is played. */
@@ -43,6 +51,17 @@ const GRACE = 0.11;
 const SLASHED_GRACE = 0.07;
 const DYNAMICS: Record<string, number> = { ppp: 20, pp: 34, p: 48, mp: 62, mf: 76, f: 92, ff: 108, fff: 120 };
 const HAIRPIN = 18;
+/** Seconds for each note of a trill and each stroke of a tremolo. */
+const TRILL = 0.075;
+const STROKE = 0.08;
+/** A half roll (半轮) is over after this. */
+const HALF_ROLL = 0.35;
+const SLIDE = 0.2;
+const ROLLS = new Set(['trem', 'lun', 'yao', 'gun']);
+const PENTATONIC = [0, 2, 4, 7, 9];
+const MAJOR = [0, 2, 4, 5, 7, 9, 11];
+/** Movements along a guqin string that sound on without another stroke. */
+const GLIDES = new Set<JianziActionName>(['shang', 'xia', 'chuo', 'zhu', 'yin', 'nao', 'zhuang', 'jinfu', 'tuifu', 'fanqi', 'fanzhi']);
 
 export function playback(score: Score, options: PlaybackOptions = {}): Playback {
   const voices = score.voices.map(({ id }) => readVoice(score, id)).filter(v => v.bars.size);
@@ -96,6 +115,24 @@ interface Sound {
   before: number[];
   after: number[];
   velocity: number;
+  ornament: Ornament;
+  /** Reached by a guqin slide from the note before. */
+  glides?: boolean;
+}
+
+/** What happens to a note while it sounds. Pitches are in semitones from the note. */
+interface Ornament {
+  /** Slides in from here. */
+  from?: number;
+  /** Goes there and comes back. */
+  turn?: number;
+  /** Goes on to these, one after the other. */
+  through?: number[];
+  /** Slides away to here at the end. */
+  to?: number;
+  /** Alternates with this, for the highest note of a chord. */
+  trill?: number;
+  roll?: 'full' | 'half';
 }
 
 interface VoiceMusic {
@@ -112,6 +149,43 @@ function middleOne(key: string, instrument = ''): number {
   return fluteTonic(key);
 }
 
+/** Distance to the next note of a scale, up or down. */
+function neighbour(midi: number, one: number, scale: number[], direction: 1 | -1): number {
+  let steps: number = direction;
+  while (!scale.includes((((midi + steps - one) % 12) + 12) % 12)) steps += direction;
+  return steps;
+}
+
+function readOrnament(note: Note, midi: number | undefined, one: number, held: HeldString | undefined): Ornament {
+  const ornament: Ornament = {};
+  if (midi === undefined) return ornament;
+  const above = neighbour(midi, one, PENTATONIC, 1);
+  const below = neighbour(midi, one, PENTATONIC, -1);
+  for (const { name } of note.decorations) {
+    if (name === 'su') ornament.from = below;
+    else if (name === 'sd') ornament.from = above;
+    else if (name === 'sr') ornament.turn = above;
+    else if (name === 'tr') ornament.trill = neighbour(midi, one, MAJOR, 1);
+    else if (name === 'banlun') ornament.roll ??= 'half';
+    else if (ROLLS.has(name)) ornament.roll = 'full';
+  }
+  for (const { name, hui } of note.jianzi?.actions ?? []) {
+    if (name === 'chuo') ornament.from = below;
+    else if (name === 'zhu') ornament.from = above;
+    else if (name === 'jinfu') ornament.turn = above;
+    else if (name === 'tuifu') ornament.turn = below;
+    else if (hui && held?.hui && !held.harmonic) (ornament.through ??= []).push(stoppedInterval(hui) - stoppedInterval(held.hui));
+  }
+  for (const name of note.shakuhachi?.techniques ?? []) {
+    if (name === 'nayashi') ornament.from = -1;
+    else if (name === 'merikomi') ornament.to = -1;
+    else if (name === 'sori') ornament.to = 1;
+    else if (name === 'surisage' || name === 'otoshi') ornament.to = below;
+    else if (name === 'suriage') ornament.to = above;
+  }
+  return ornament;
+}
+
 function readVoice(score: Score, id: string): VoiceMusic {
   const { settings, key: firstKey } = score.header;
   // 减字 are for the guqin, even if the score does not name it.
@@ -120,6 +194,8 @@ function readVoice(score: Score, id: string): VoiceMusic {
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
   const position = new Map<string, number>();
+  const reader = new JianziReader();
+  const open = openStrings(settings.strings, firstKey);
   let key = firstKey;
   for (const block of score.blocks) {
     if (block.kind !== 'music' || block.voice !== id) continue;
@@ -133,8 +209,16 @@ function readVoice(score: Score, id: string): VoiceMusic {
         const one = middleOne(key, instrument);
         const pitch = (p: Pitch) => toMidi(p, one);
         const group = (g?: GraceGroup) => (g?.notes ?? []).map(pitch);
+        const midi = [...new Set(item.pitches.map(pitch))];
+        const { jianzi } = item;
+        const plucked = !jianzi || Boolean(jianzi.stroke || jianzi.strings.length || jianzi.sound);
+        if (jianzi) reader.read(jianzi, open);
         written.push({
-          note: item, sound: { midi: [...new Set(item.pitches.map(pitch))], before: group(item.graceBefore), after: group(item.graceAfter), velocity: 0 }
+          note: item, sound: {
+            midi, before: group(item.graceBefore), after: group(item.graceAfter), velocity: 0,
+            ornament: readOrnament(item, midi[0], one, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined),
+            glides: !plucked && jianzi.actions.length > 0 && jianzi.actions.every(a => GLIDES.has(a.name))
+          }
         });
       }
     }
@@ -169,9 +253,20 @@ function readVoice(score: Score, id: string): VoiceMusic {
   return { id, bars, sounds: new Map(written.map(({ note, sound }) => [note.id, sound])) };
 }
 
+/** A note that has begun and not yet ended. */
+interface Sounding {
+  note: PlaybackNote;
+  ornament: Ornament;
+  /** Where the current part of the note began. A slide along the string starts a new part. */
+  since: number;
+  /** Where the string is held at that moment, in semitones from the start of the note. */
+  offset: number;
+  bend: BendPoint[];
+}
+
 /** Joins up what one voice plays, in the order it is played. */
 class Player {
-  private sounding: PlaybackNote[] = [];
+  private sounding: Sounding[] = [];
   private end = 0;
   private tied = false;
   private short = false;
@@ -184,21 +279,36 @@ class Player {
   }
 
   play(note: Note, sound: Sound, start: number, end: number) {
+    const { velocity, midi, before, ornament } = sound;
+    const [only] = this.sounding;
+    if (sound.glides && !before.length && !this.after && only && this.sounding.length === 1 && midi.length === 1) {
+      bendUntil(only, start);
+      const target = midi[0]! - only.note.midi;
+      const time = Math.min(SLIDE, (end - start) * 0.5);
+      if (target !== only.offset) only.bend.push({ at: start - only.note.start, semitones: only.offset }, { at: start + time - only.note.start, semitones: target });
+      // The slide has been made, so what is left are movements around the new place.
+      Object.assign(only, { offset: target, since: start, ornament: { turn: ornament.turn } });
+      this.end = end;
+      this.tied = note.tie;
+      return;
+    }
+
     // Only what is tied and comes back goes on; the rest of a chord ends here.
-    const kept = this.tied && !this.after ? this.sounding.filter(n => sound.midi.includes(n.midi)) : [];
-    const ending = this.sounding.filter(n => !kept.includes(n));
-    this.sounding = ending;
+    const kept = this.tied && !this.after ? this.sounding.filter(s => midi.includes(s.note.midi + s.offset)) : [];
+    this.sounding = this.sounding.filter(s => !kept.includes(s));
     this.finish();
-    const { velocity, midi, before } = sound;
-    const fresh = midi.filter(m => !kept.some(n => n.midi === m));
+    const fresh = midi.filter(m => !kept.some(s => s.note.midi + s.offset === m));
     let begin = start;
     if (fresh.length && before.length) {
       const each = Math.min(note.graceBefore!.slashed ? SLASHED_GRACE : GRACE, (end - start) / 2 / before.length);
       this.graces(note.id, before, begin, each, velocity);
       begin += each * before.length;
     }
-    const added = fresh.map((m): PlaybackNote => ({ id: note.id, voice: this.voice, start: begin, duration: 0, midi: m, velocity }));
-    this.notes.push(...added);
+    const { trill, ...others } = ornament;
+    const added = fresh.map((m): Sounding => ({
+      note: { id: note.id, voice: this.voice, start: begin, duration: 0, midi: m, velocity },
+      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: []
+    }));
     this.sounding = [...kept, ...added];
     this.end = end;
     this.tied = note.tie;
@@ -211,12 +321,17 @@ class Player {
     let end = this.end;
     if (this.after && this.sounding.length) {
       const { note, sound } = this.after;
-      const start = Math.max(...this.sounding.map(n => n.start));
+      const start = Math.max(...this.sounding.map(s => s.note.start));
       const each = Math.min(note.graceAfter!.slashed ? SLASHED_GRACE : GRACE, (end - start) / 2 / sound.after.length);
       end -= each * sound.after.length;
       this.graces(note.id, sound.after, end, each, sound.velocity);
     }
-    for (const n of this.sounding) n.duration = (end - n.start) * (this.short ? 0.5 : 1);
+    for (const s of this.sounding) {
+      s.note.duration = (end - s.note.start) * (this.short ? 0.5 : 1);
+      bendUntil(s, s.note.start + s.note.duration);
+      this.notes.push(...split(s));
+    }
+    this.sounding = [];
     this.after = undefined;
   }
 
@@ -224,6 +339,59 @@ class Player {
     midi.forEach((m, i) => this.notes.push({ id, voice: this.voice, start: start + i * each, duration: each, midi: m, velocity, grace: true }));
   }
 }
+
+/** Works out how the pitch moves in the current part of a note, now that its end is known. */
+function bendUntil(sounding: Sounding, end: number) {
+  const { note, since, bend, ornament: { from, turn, through = [], to } } = sounding;
+  const length = end - since;
+  const start = since - note.start;
+  const move = (at: number, time: number, target: number) => {
+    bend.push({ at: start + at, semitones: sounding.offset }, { at: start + at + time, semitones: target });
+    sounding.offset = target;
+  };
+  if (from !== undefined) bend.push({ at: start, semitones: sounding.offset + from }, { at: start + Math.min(SLIDE, length * 0.4), semitones: sounding.offset });
+  if (turn !== undefined) {
+    const home = sounding.offset;
+    const time = Math.min(SLIDE, length * 0.2);
+    move(length * 0.4, time, home + turn);
+    move(length * 0.4 + time, time, home);
+  }
+  through.forEach((target, i) => move(length * (i + 1) / (through.length + 1), Math.min(SLIDE, length / (through.length + 1) / 2), target));
+  if (to !== undefined) {
+    const time = Math.min(0.4, length * 0.4);
+    move(length - time, time, sounding.offset + to);
+  }
+  const { trill, roll } = sounding.ornament;
+  sounding.ornament = { trill, roll };
+}
+
+/** The strokes of a tremolo and the notes of a trill, or else just the note. */
+function split({ note, ornament: { trill, roll }, bend }: Sounding): PlaybackNote[] {
+  const { duration } = note;
+  const rolling = roll === 'half' ? Math.min(HALF_ROLL, duration / 2) : duration;
+  const each = roll ? STROKE : TRILL;
+  // A trill ends on its own note, so it has an odd number.
+  const count = roll ? Math.round(rolling / each) : trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1;
+  if (count < 2) return [bend.length ? { ...note, bend } : note];
+  const step = rolling / count;
+  return Array.from({ length: count }, (_, i): PlaybackNote => {
+    const at = i * step;
+    const until = i === count - 1 ? duration : at + step;
+    const [from, to] = [bendAt(bend, at), bendAt(bend, until)];
+    return {
+      ...note, start: note.start + at, duration: until - at, midi: note.midi + (trill !== undefined && i % 2 ? trill : 0),
+      velocity: Math.max(1, Math.round(note.velocity * (i % 2 ? 0.85 : 1))),
+      ...((from || to) && { bend: [{ at: 0, semitones: from }, { at: until - at, semitones: to }] })
+    };
+  });
+}
+
+const bendAt = (bend: BendPoint[], at: number): number => {
+  const next = bend.findIndex(p => p.at > at);
+  if (next <= 0) return (next ? bend.at(-1) : bend[0])?.semitones ?? 0;
+  const [a, b] = [bend[next - 1]!, bend[next]!];
+  return a.semitones + (b.semitones - a.semitones) * (at - a.at) / (b.at - a.at);
+};
 
 // ---- Time ----
 

@@ -133,6 +133,87 @@ describe('loudness', () => {
   });
 });
 
+describe('ornaments', () => {
+  const bends = (text: string) => play(text).notes.map(n => n.bend?.map(b => [rounded(b.at), rounded(b.semitones)]));
+  const covers = (notes: { start: number; duration: number }[], from: number, to: number) => {
+    let at = from;
+    for (const n of notes) {
+      expect(n.start).toBeCloseTo(at);
+      at = n.start + n.duration;
+    }
+    expect(at).toBeCloseTo(to);
+  };
+  it('trills with the next note of the scale, and ends on the note itself', () => {
+    const { notes } = play('!tr!3 - 1');
+    const trill = notes.slice(0, -1);
+    expect(new Set(trill.map(n => n.midi))).toEqual(new Set([64, 65]));
+    expect(trill.map(n => n.midi)).toEqual(trill.map((_, i) => (i % 2 ? 65 : 64)));
+    expect(trill.at(-1)!.midi).toBe(64);
+    expect(trill.length).toBeGreaterThan(20);
+    expect(new Set(trill.map(n => n.id)).size).toBe(1);
+    covers(trill, 0, 2);
+    expect(midi('!tr!2//')).toEqual([62, 64, 62]);
+    expect(midi('!tr!#4/').slice(0, 2)).toEqual([66, 67]);
+  });
+  it('trills only the top of a chord', () => {
+    const { notes } = play('!tr![13]');
+    expect(notes.filter(n => n.midi === 60)).toHaveLength(1);
+    expect(notes.filter(n => n.midi === 65).length).toBeGreaterThan(3);
+  });
+  it.each(['trem', 'lun', 'yao', 'gun'])('repeats the note for %s, over extensions and ties', name => {
+    const { notes } = play(`!${name}!1 - 2`);
+    covers(notes.slice(0, -1), 0, 2);
+    expect(notes.length).toBeGreaterThan(20);
+    covers(play(`M:1/4\n!${name}!1~ | 1 |`).notes, 0, 2);
+    expect(play(`!${name}![13]`).notes.filter(n => n.midi === 60).length).toBeGreaterThan(8);
+  });
+  it('lets a half roll ring on', () => {
+    const { notes } = play('!banlun!1 -');
+    covers(notes, 0, 2);
+    expect(notes).toHaveLength(4);
+    expect(notes.at(-1)!.duration).toBeGreaterThan(1.5);
+  });
+  it('gives time to grace notes first', () => {
+    const { notes } = play('{2}!tr!1');
+    expect(notes[0]).toMatchObject({ midi: 62, grace: true });
+    covers(notes, 0, 1);
+  });
+  it('slides in from the pentatonic neighbour, or away and back', () => {
+    expect(bends('!su!1 !sd!1 !su!5 2')).toEqual([[[0, -3], [0.2, 0]], [[0, 2], [0.2, 0]], [[0, -3], [0.2, 0]], undefined]);
+    expect(bends('!sr!1')).toEqual([[[0.4, 0], [0.6, 2], [0.6, 2], [0.8, 0]]]);
+    // Not longer than a part of a short note.
+    expect(bends('!su!2//')).toEqual([[[0, -2], [0.1, 0]]]);
+  });
+  it('slides within a tremolo', () => {
+    const { notes } = play('!su,trem!2');
+    expect(notes[0]!.bend).toEqual([{ at: 0, semitones: -2 }, { at: notes[0]!.duration, semitones: expect.closeTo(-1.23, 2) }]);
+    expect(notes.at(-1)!.bend).toBeUndefined();
+  });
+  describe('on the guqin', () => {
+    const guqin = (q: string) => `I:instrument guqin\nK:F\n${q.replace(/\S+/g, 'x')}\nq: ${q}`;
+    it('slides into a note and on to another 徽', () => {
+      expect(bends(guqin('名九勾六,绰'))).toEqual([[[0, -2], [0.2, 0]]]);
+      expect(bends(guqin('名九勾六,上七六'))).toEqual([[[0.5, 0], [0.7, 3]]]);
+      expect(bends(guqin('名九勾六,上七六,下九'))[0]!.at(-1)).toEqual([0.833, 0]);
+    });
+    it('goes on without a new stroke', () => {
+      const { notes, events } = play(guqin('名九勾六 上七六 下九 吟 散勾一'));
+      expect(notes).toHaveLength(2);
+      expect(notes[0]).toMatchObject({ midi: 55, start: 0, duration: 4 });
+      expect(notes[0]!.bend!.map(b => [rounded(b.at), b.semitones])).toEqual([[1, 0], [1.2, 3], [2, 3], [2.2, 0]]);
+      expect(events).toHaveLength(5);
+    });
+    it('needs a stroke after a rest and for 带起', () => {
+      expect(play('I:instrument guqin\nK:F\nx 0 x\nq: 名九勾六 上七六').notes).toHaveLength(2);
+      expect(play(guqin('名九勾六 带起')).notes).toHaveLength(2);
+    });
+  });
+  it('bends shakuhachi notes at their end', () => {
+    const [bend] = bends('I:instrument shakuhachi\nK:F\nx\nq: ロ,メリ込');
+    expect(bend).toEqual([[0.6, 0], [1, -1]]);
+  });
+});
+
 describe('events', () => {
   it('lists rests, extensions and tied notes too, each time they come by', () => {
     const score = parse('Q:60\n|: 1~ 1 - 0 :|');
