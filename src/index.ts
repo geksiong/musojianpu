@@ -1,5 +1,6 @@
 export { parse } from './parser.js';
 export { render, renderPages, type PageOptions, type RenderOptions } from './render.js';
+export { playback, type Playback, type PlaybackEvent, type PlaybackNote, type PlaybackOptions } from './playback.js';
 export { lookupDecoration } from './decorations.js';
 export { convertLegacy, type LegacyConversion, type LegacyProblem } from './legacy.js';
 export { spellJianzi } from './jianzi.js';

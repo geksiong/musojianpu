@@ -1,0 +1,173 @@
+/** Plays a score with sounds made on the spot, without samples. */
+import type { Playback, PlaybackNote, Score } from '../src/index.js';
+
+type Timbre = 'plucked' | 'bowed' | 'blown';
+
+const AHEAD = 0.25;
+const LEAD_IN = 0.08;
+
+export function timbreOf(score: Score, voice: string): Timbre {
+  const { name } = score.voices.find(v => v.id === voice) ?? {};
+  for (const hint of [`${voice} ${name ?? ''}`, score.header.settings.instrument ?? '']) {
+    if (/erhu|huqin|gaohu|zhonghu|banhu|jinghu|胡|violin|cello|提琴/i.test(hint)) return 'bowed';
+    if (/dizi|xiao|flute|shakuhachi|suona|sheng|笛|[箫簫]|尺八|[唢嗩]|笙|voice|vocal|[唱声聲]/i.test(hint)) return 'blown';
+    if (/guqin|guzheng|pipa|yangqin|ruan|liuqin|琴|[筝箏]|琵琶|阮/i.test(hint)) return 'plucked';
+  }
+  return 'plucked';
+}
+
+export class Player {
+  private context?: AudioContext;
+  private bus?: GainNode;
+  private timer = 0;
+  private strings = new Map<number, { buffer: AudioBuffer; frequency: number }>();
+  private noise?: AudioBuffer;
+  private music?: Playback;
+  private timbres = new Map<string, Timbre>();
+  private next = 0;
+  /** This position in the score sounds at this time of the audio clock. */
+  private anchor = { position: 0, time: 0 };
+  private rate = 1;
+
+  constructor(private ended: () => void) {}
+
+  get playing() { return this.bus !== undefined; }
+
+  /** Seconds into the score, at its own tempo. */
+  get position() {
+    return this.anchor.position + (this.context ? Math.max(0, this.context.currentTime - this.anchor.time) * this.rate : 0);
+  }
+
+  set speed(rate: number) {
+    if (this.playing && this.context && this.context.currentTime > this.anchor.time) {
+      this.anchor = { position: this.position, time: this.context.currentTime };
+    }
+    this.rate = rate;
+  }
+
+  start(score: Score, music: Playback, from = 0) {
+    this.stop();
+    const context = this.context ??= new AudioContext();
+    void context.resume();
+    this.music = music;
+    this.timbres = new Map(score.voices.map(v => [v.id, timbreOf(score, v.id)]));
+    this.bus = context.createGain();
+    this.bus.gain.value = 0.8;
+    const limiter = context.createDynamicsCompressor();
+    this.bus.connect(limiter).connect(context.destination);
+    this.anchor = { position: from, time: context.currentTime + LEAD_IN };
+    this.next = music.notes.findIndex(n => n.start >= from - 1e-6);
+    if (this.next < 0) this.next = music.notes.length;
+    this.schedule();
+    this.timer = window.setInterval(() => this.schedule(), 60);
+  }
+
+  stop() {
+    if (!this.bus || !this.context) return;
+    clearInterval(this.timer);
+    const { bus, context } = this;
+    this.bus = undefined;
+    bus.gain.setTargetAtTime(0, context.currentTime, 0.03);
+    setTimeout(() => bus.disconnect(), 300);
+  }
+
+  private schedule() {
+    const { context, music } = this;
+    if (!context || !music || !this.bus) return;
+    const horizon = this.position + AHEAD * this.rate;
+    for (; this.next < music.notes.length && music.notes[this.next]!.start <= horizon; this.next++) {
+      const note = music.notes[this.next]!;
+      const at = this.anchor.time + (note.start - this.anchor.position) / this.rate;
+      this.sound(note, Math.max(at, context.currentTime), note.duration / this.rate);
+    }
+    if (this.position > music.duration + 0.6 * this.rate) {
+      this.stop();
+      this.ended();
+    }
+  }
+
+  private sound(note: PlaybackNote, at: number, duration: number) {
+    const context = this.context!;
+    const frequency = 440 * 2 ** ((note.midi - 69) / 12);
+    const loudness = (note.velocity / 127) ** 1.6;
+    const out = context.createGain();
+    out.connect(this.bus!);
+    const timbre = this.timbres.get(note.voice);
+    if (timbre === 'plucked') {
+      const { buffer, frequency: own } = this.string(note.midi);
+      const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
+      const end = at + duration + 0.25;
+      out.gain.setValueAtTime(loudness * 0.9, at);
+      out.gain.setTargetAtTime(0, at + duration, 0.1);
+      source.connect(out);
+      source.start(at);
+      source.stop(end + 0.3);
+      return;
+    }
+
+    const bowed = timbre === 'bowed';
+    const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 2);
+    const peak = loudness * (bowed ? 0.2 : 0.34);
+    const end = at + duration;
+    out.gain.setValueAtTime(0, at);
+    out.gain.linearRampToValueAtTime(peak, at + attack);
+    out.gain.setTargetAtTime(peak * 0.82, at + attack, 0.3);
+    out.gain.setTargetAtTime(0, Math.max(at + attack, end - 0.02), 0.03);
+    const tone = new OscillatorNode(context, { type: bowed ? 'sawtooth' : 'triangle', frequency });
+    const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * (bowed ? 5 : 4)), Q: 0.8 });
+    tone.connect(filter).connect(out);
+    if (duration > 0.35) {
+      // A held note starts to swing after a moment.
+      const swing = new OscillatorNode(context, { frequency: bowed ? 5.6 : 4.8 });
+      const depth = new GainNode(context, { gain: 0 });
+      depth.gain.setValueAtTime(0, at + 0.2);
+      depth.gain.linearRampToValueAtTime(bowed ? 16 : 8, at + 0.6);
+      swing.connect(depth).connect(tone.detune);
+      swing.start(at);
+      swing.stop(end + 0.3);
+    }
+    if (!bowed) {
+      const breath = new AudioBufferSourceNode(context, { buffer: this.breath(), loop: true });
+      const band = new BiquadFilterNode(context, { type: 'bandpass', frequency: frequency * 2, Q: 1.5 });
+      breath.connect(band).connect(new GainNode(context, { gain: 0.16 })).connect(out);
+      breath.start(at, Math.random());
+      breath.stop(end + 0.3);
+    }
+    tone.start(at);
+    tone.stop(end + 0.3);
+  }
+
+  /** A plucked string by Karplus and Strong: a burst of noise that goes round and loses its edge. */
+  private string(midi: number) {
+    let string = this.strings.get(midi);
+    if (!string) {
+      const rate = this.context!.sampleRate;
+      const frequency = 440 * 2 ** ((midi - 69) / 12);
+      const period = Math.max(2, Math.round(rate / frequency - 0.5));
+      const buffer = this.context!.createBuffer(1, Math.round(rate * 3.5), rate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < period; i++) data[i] = last = last * 0.45 + (Math.random() * 2 - 1) * 0.55;
+      let mean = 0;
+      for (let i = 0; i < period; i++) mean += data[i]! / period;
+      for (let i = 0; i < period; i++) data[i]! -= mean;
+      const keep = 0.001 ** (1 / (frequency * Math.min(6, 900 / frequency + 1.2)));
+      for (let i = period; i < data.length; i++) data[i] = keep * 0.5 * (data[i - period]! + (data[i - period - 1] ?? 0));
+      let top = 0;
+      for (const v of data) top = Math.max(top, Math.abs(v));
+      for (let i = 0; i < data.length; i++) data[i]! *= 0.7 / top;
+      this.strings.set(midi, string = { buffer, frequency: rate / (period + 0.5) });
+    }
+    return string;
+  }
+
+  private breath() {
+    if (!this.noise) {
+      const rate = this.context!.sampleRate;
+      this.noise = this.context!.createBuffer(1, rate * 2, rate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    return this.noise;
+  }
+}

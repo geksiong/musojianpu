@@ -5,6 +5,7 @@ Everything here is exported from `musojianpu`, along with the types of the parse
 - [Parsing](#parsing)
 - [Rendering](#rendering)
 - [Working with the SVG](#working-with-the-svg)
+- [Playback](#playback)
 - [Guqin and shakuhachi](#guqin-and-shakuhachi)
 - [Converting old scores](#converting-old-scores)
 - [Diagnostics](#diagnostics)
@@ -107,6 +108,39 @@ container.addEventListener('click', e => {
   if (event) editor.setSelectionRange(Number(event.dataset.start), Number(event.dataset.end));
 });
 ```
+
+## Playback
+
+### `playback(score: Score, options?: PlaybackOptions): Playback`
+
+Works out what the score sounds like. It makes no sound itself: give the notes to Web Audio, a sampler or a MIDI library.
+
+| `Playback` | Holds |
+|---|---|
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), and `grace` for grace notes |
+| `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
+| `duration` | Length of the whole in seconds |
+
+`options.tempo` is the number of quarter notes per minute until the score gives a tempo, 80 by default.
+
+- Repeats, endings and signs such as D.C. al fine are played out, so an `id` can come up more than once. After D.C. or D.S., repeats are not taken again and only the last ending is played.
+- Tied notes are one entry in `notes`, with the `id` of the first.
+- Dynamics, hairpins, accents, fermatas, staccato (`stacc`, `spicc`) and grace notes are played. Other ornaments and techniques, slides, `rit`, `accel`, `cresc` and `dim` are not.
+- An accidental counts only for the note it is written on, not for the rest of the bar.
+- The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
+
+```ts
+const { notes, events } = playback(score);
+const now = context.currentTime;
+for (const { midi, start, duration } of notes) {
+  const tone = new OscillatorNode(context, { frequency: 440 * 2 ** ((midi - 69) / 12) });
+  tone.connect(context.destination);
+  tone.start(now + start);
+  tone.stop(now + start + duration);
+}
+```
+
+`site/player.ts` is a fuller example, with plucked, bowed and blown sounds.
 
 ## Guqin and shakuhachi
 

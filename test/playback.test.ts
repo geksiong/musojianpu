@@ -1,0 +1,144 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { parse, playback } from '../src/index.js';
+
+/** At 60 quarters a minute, so that a second is a beat. */
+const play = (text: string) => {
+  const score = parse(`Q:60\n${text}`);
+  expect(score.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  return playback(score);
+};
+const rounded = (n: number) => +n.toFixed(3);
+const midi = (text: string) => play(text).notes.map(n => n.midi);
+const times = (text: string) => play(text).notes.map(n => [rounded(n.start), rounded(n.duration)]);
+/** Degrees in the order they sound, for scores in C. */
+const order = (text: string) => play(text).notes.map(n => ({ 60: 1, 62: 2, 64: 3, 65: 4, 67: 5, 69: 6, 71: 7 })[n.midi]).join('');
+
+describe('pitch', () => {
+  it('follows keys, octaves and accidentals', () => {
+    expect(midi("1 #1 b3' 7,")).toEqual([60, 61, 75, 59]);
+    expect(midi('K:G\n1 [K:D] 1 5,')).toEqual([67, 62, 57]);
+    expect(midi('[135]').sort()).toEqual([60, 64, 67]);
+  });
+  it('uses the register of the instrument', () => {
+    expect(midi('I:instrument erhu\nK:G\n5, 2')).toEqual([62, 69]); // the open strings D4 and A4
+    expect(midi('I:instrument dizi\nK:D\n1')).toEqual([74]);
+    expect(midi('I:instrument guqin\nK:F\nx x\nq: 散勾一 散挑七')).toEqual([36, 50]); // C2 and D3
+    expect(midi('I:instrument shakuhachi\nI:flute 1.8尺\nK:F\nx x\nq: ロ 甲ロ')).toEqual([62, 74]); // D4 and D5
+  });
+});
+
+describe('time', () => {
+  it('adds up lengths, dots, rests, extensions and tuplets', () => {
+    expect(times('1 2/ 3/. 0 4 - 5 (3:1/2/3/')).toEqual([
+      [0, 1], [1, 0.5], [1.5, 0.75], [3.25, 2], [5.25, 1], [6.25, 0.333], [6.583, 0.333], [6.917, 0.333]
+    ]);
+  });
+  it('joins ties, also across bars and within chords', () => {
+    expect(times('M:2/4\n1 2~ | 2 - | 3 0 |')).toEqual([[0, 1], [1, 3], [4, 1]]);
+    expect(times('[13]~ [15]')).toEqual([[0, 1], [0, 2], [1, 1]]);
+    expect(times('1~ 1 1')).toEqual([[0, 2], [2, 1]]);
+  });
+  it('follows tempo changes, for all voices', () => {
+    expect(times('1 [Q:120] 1 1')).toEqual([[0, 1], [1, 0.5], [1.5, 0.5]]);
+    expect(times('1 [Q:1/8=60] 1')).toEqual([[0, 1], [1, 2]]);
+    const { notes } = play('[V:1] 1 [Q:120] 1 | 1 |\n[V:2] 2 - | 2 |');
+    expect(notes.filter(n => n.voice === '2').map(n => [n.start, n.duration])).toEqual([[0, 1.5], [1.5, 0.5]]);
+  });
+  it('takes a default tempo, which the score overrides', () => {
+    expect(playback(parse('1')).duration).toBe(0.75);
+    expect(playback(parse('1'), { tempo: 120 }).duration).toBe(0.5);
+    expect(playback(parse('Q:60\n1'), { tempo: 120 }).duration).toBe(1);
+  });
+  it('holds a fermata with its extensions, for all voices', () => {
+    expect(times('1 H2 - 3')).toEqual([[0, 1], [1, 3.5], [4.5, 1]]);
+    expect(play('[V:1] H1 | 1 |\n[V:2] 1/ 1/ | 1 |').notes.filter(n => n.voice === '2').map(n => n.start)).toEqual([0, 0.875, 1.75]);
+  });
+  it('shortens staccato notes', () => expect(times('!stacc!1 2')).toEqual([[0, 0.5], [1, 1]]));
+  it('takes the time for grace notes from their note', () => {
+    expect(times('1 {23}4')).toEqual([[0, 1], [1, 0.11], [1.11, 0.11], [1.22, 0.78]]);
+    expect(times('1{2} | 3')).toEqual([[0, 0.89], [0.89, 0.11], [1, 1]]);
+    expect(times('1{2} - | 3')).toEqual([[0, 1.89], [1.89, 0.11], [2, 1]]);
+    // Never more than half of it.
+    expect(times('{2345}1//')).toEqual([[0, 0.031], [0.031, 0.031], [0.063, 0.031], [0.094, 0.031], [0.125, 0.125]]);
+  });
+  it('keeps voices together when one is short of a bar', () => {
+    const { notes, duration } = play('[V:1] 1 1 | 1 1 | 1 |\n[V:2] 2 | 2 |');
+    expect(notes.filter(n => n.voice === '2').map(n => n.start)).toEqual([0, 2]);
+    expect(duration).toBe(5);
+  });
+});
+
+describe('order', () => {
+  it.each([
+    ['1 | 2 :| 3 |', '12123'],
+    ['1 |: 2 | 3 :| 4 |', '123234'],
+    ['|: 1 :: 2 :| 3', '11223'],
+    ['1 :| 2 :| 3', '11223'],
+    ['|: 1 | [1. 2 :| [2. 3 | 4 |]', '12134'],
+    ['|: 1 | [1. 2 | 3 :| [2. 4 || 5 | 6 :| 7', '1231456567'],
+    ['|: 1 | [1,2. 2 :| [3. 3 |]', '121213'],
+    ['|: 1 | [1-3. 2 :| [4. 3 |]', '12121213'],
+    ['|: 1 | [1. 2 :| [2. 3 :| 4', '12134'],
+    ['|: 1 | [1. 2 :| [2. 3 | 4 |: 5 :| 6', '12134556'],
+    ['1 | 2 !fine! | 3 !D.C. al fine! |]', '12312'],
+    ['1 | !segno!2 | 3 !fine! | 4 !D.S. al fine! |]', '123423'],
+    ['1 | 2 !tocoda! | 3 !D.C. al coda! | !coda!4 | 5 |]', '1231245'],
+    ['1 | !segno!2 !tocoda! | 3 !D.S. al coda! | !coda!4 | 5 |]', '123245'],
+    ['|: 1 :| 2 !D.C.! |]', '11212'],
+    ['|: 1 | [1. 2 :| [2. 3 | 4 !D.C.! |]', '12134134']
+  ])('%s', (music, expected) => expect(order(music)).toBe(expected));
+  it('takes repeats from any voice', () => {
+    expect(play('[V:1] |: 1 :| 1 |\n[V:2] 2 | 2 |').notes.filter(n => n.voice === '2')).toHaveLength(3);
+  });
+  it('returns to the key and tempo of the passage', () => {
+    const { notes } = play('K:C\n|: 1 | [K:D] [Q:120] 1 :| 1');
+    expect(notes.map(n => [n.midi, n.start])).toEqual([[60, 0], [62, 1], [60, 1.5], [62, 2.5], [62, 3]]);
+  });
+});
+
+describe('loudness', () => {
+  const loud = (text: string) => play(text).notes.map(n => n.velocity);
+  it('holds until it changes', () => {
+    const [a, b, c] = loud('!p!1 2 !f!3');
+    expect(a).toBe(b);
+    expect(c).toBeGreaterThan(b!);
+  });
+  it('grows and fades through hairpins', () => {
+    expect(loud('!p!1 !<(!2 3 !<)!4 !f!5')).toEqual([48, 48, 70, 92, 92]);
+    const [a, b, c] = loud('!f!!>(!1 2 !>)!3');
+    expect(a! > b! && b! > c!).toBe(true);
+  });
+  it('accents single notes', () => {
+    const [a, b, c] = loud('1 !accent!2 3');
+    expect(b).toBeGreaterThan(a!);
+    expect(c).toBe(a);
+  });
+});
+
+describe('events', () => {
+  it('lists rests, extensions and tied notes too, each time they come by', () => {
+    const score = parse('Q:60\n|: 1~ 1 - 0 :|');
+    const ids = playback(score).events.map(e => e.id);
+    expect(ids).toHaveLength(8);
+    expect(ids.slice(4)).toEqual(ids.slice(0, 4));
+  });
+  it('has nothing for an empty score', () => {
+    expect(playback(parse(''))).toEqual({ notes: [], events: [], duration: 0 });
+  });
+});
+
+describe('the scores in examples/', () => {
+  const folder = new URL('../examples/', import.meta.url);
+  it.each(readdirSync(folder).filter(f => f.endsWith('.jianpu')))('%s can be played', name => {
+    const { notes, events, duration } = playback(parse(readFileSync(new URL(name, folder), 'utf8')));
+    expect(notes.length).toBeGreaterThan(5);
+    for (const n of notes) {
+      expect(n.midi).toBeGreaterThan(30);
+      expect(n.midi).toBeLessThan(105);
+      expect(n.duration).toBeGreaterThan(0);
+      expect(n.start + n.duration).toBeLessThanOrEqual(duration + 1e-9);
+    }
+    expect(Math.max(...events.map(e => e.start + e.duration))).toBeCloseTo(duration);
+  });
+});

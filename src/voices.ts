@@ -31,7 +31,7 @@ export function lineUp(score: Score): { voices: { id: string; name?: string; ver
     const measures = new Map<number, Measure>();
     for (const m of lines.flatMap(l => l.measures)) {
       const begun = measures.get(m.number);
-      measures.set(m.number, begun ? join(begun, m) : m);
+      measures.set(m.number, begun ? joinBars(begun, m) : m);
     }
     return [{ id, name, verses: Math.max(...lines.map(l => l.verses)), measures, starts: new Set(lines.map(l => l.measures[0]!.number)) }];
   });
@@ -54,7 +54,7 @@ export function lineUp(score: Score): { voices: { id: string; name?: string; ver
 }
 
 /** The two halves of a bar that is split over two lines. */
-const join = (a: Measure, b: Measure): Measure => ({
+export const joinBars = (a: Measure, b: Measure): Measure => ({
   ...a, items: [...a.items, ...b.items], endBarline: b.endBarline, volta: a.volta ?? b.volta,
   startMarks: [...a.startMarks, ...b.startMarks], endMarks: [...a.endMarks, ...b.endMarks]
 });
