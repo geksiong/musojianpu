@@ -189,6 +189,34 @@ describe('ornaments', () => {
     expect(notes[0]!.bend).toEqual([{ at: 0, semitones: -2 }, { at: notes[0]!.duration, semitones: expect.closeTo(-1.23, 2) }]);
     expect(notes.at(-1)!.bend).toBeUndefined();
   });
+  describe('vibrato', () => {
+    const swings = (text: string) => play(text).notes.map(n => n.vibrato?.map(v => [rounded(v.at), rounded(v.duration), v.low, v.high]));
+    it('begins a little into the note and lasts to its end, with extensions', () => {
+      expect(swings('!vib!1 - 2')).toEqual([[[0.15, 1.85, -0.3, 0.3]], undefined]);
+      expect(swings('!pvib!1')).toEqual([[[0.15, 0.85, 0, 0.7]]]);
+      expect(swings('!vib!1///')).toEqual([undefined]);
+    });
+    it('waits for a slide', () => expect(swings('!su,vib!1')).toEqual([[[0.2, 0.8, -0.3, 0.3]]]));
+    it('swings all of a chord', () => expect(swings('!vib![13]').filter(Boolean)).toHaveLength(2));
+    it('leaves tremolo and trills alone, but not the end of a half roll', () => {
+      expect(swings('!vib,trem!1 -').some(Boolean)).toBe(false);
+      expect(swings('!vib,tr!1 -').some(Boolean)).toBe(false);
+      const { notes } = play('!vib,banlun!1 -');
+      const last = notes.at(-1)!;
+      expect(last.vibrato![0]!.at + last.vibrato![0]!.duration).toBeCloseTo(last.duration);
+      expect(notes.slice(0, -1).some(n => n.vibrato)).toBe(false);
+    });
+    it('follows a guqin note as it changes', () => {
+      const q = '名九勾六,猱 上七六 吟';
+      const [swing] = swings(`I:instrument guqin\nK:F\nx x x\nq: ${q}`);
+      expect(swing).toEqual([[0.15, 0.85, -0.5, 0.5], [2.15, 0.85, -0.25, 0.25]]);
+    });
+    it('comes from the ユリ of the shakuhachi', () => {
+      const flute = (q: string) => swings(`I:instrument shakuhachi\nK:F\nx\nq: ${q}`)[0];
+      for (const q of ['ロ,ユリ', 'ロ,横ユリ', 'ロ,縦ユリ', 'ロ,回ユリ']) expect(flute(q)).toHaveLength(1);
+      expect(flute('ロ')).toBeUndefined();
+    });
+  });
   describe('on the guqin', () => {
     const guqin = (q: string) => `I:instrument guqin\nK:F\n${q.replace(/\S+/g, 'x')}\nq: ${q}`;
     it('slides into a note and on to another 徽', () => {

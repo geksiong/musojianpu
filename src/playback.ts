@@ -17,6 +17,19 @@ export interface PlaybackNote {
   grace?: true;
   /** For slides: how far the sound is from `midi`, in order of time. It moves evenly from point to point, and stays at the last. */
   bend?: BendPoint[];
+  /** Comes on top of `bend`. More than one only where a guqin note changes on the way. */
+  vibrato?: Vibrato[];
+}
+
+/** The pitch swings between `low` and `high`, in semitones from where it would be. */
+export interface Vibrato {
+  /** Seconds from the start of the note. */
+  at: number;
+  duration: number;
+  /** Swings per second. */
+  rate: number;
+  low: number;
+  high: number;
 }
 
 export interface BendPoint {
@@ -58,6 +71,16 @@ const STROKE = 0.08;
 const HALF_ROLL = 0.35;
 const SLIDE = 0.2;
 const ROLLS = new Set(['trem', 'lun', 'yao', 'gun']);
+type Swing = Pick<Vibrato, 'rate' | 'low' | 'high'>;
+const VIBRATO: Record<string, Swing> = {
+  vib: { rate: 5.5, low: -0.3, high: 0.3 },
+  // Pressing a string only makes it higher.
+  pvib: { rate: 5, low: 0, high: 0.7 },
+  qizhen: { rate: 5.5, low: -0.2, high: 0.2 },
+  yin: { rate: 5, low: -0.25, high: 0.25 },
+  nao: { rate: 3.5, low: -0.5, high: 0.5 }
+};
+const YURI: Swing = { rate: 4.5, low: -0.35, high: 0.35 };
 const PENTATONIC = [0, 2, 4, 7, 9];
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 /** Movements along a guqin string that sound on without another stroke. */
@@ -133,6 +156,7 @@ interface Ornament {
   /** Alternates with this, for the highest note of a chord. */
   trill?: number;
   roll?: 'full' | 'half';
+  vibrato?: Swing;
 }
 
 interface VoiceMusic {
@@ -162,6 +186,7 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
   const above = neighbour(midi, one, PENTATONIC, 1);
   const below = neighbour(midi, one, PENTATONIC, -1);
   for (const { name } of note.decorations) {
+    ornament.vibrato = VIBRATO[name] ?? ornament.vibrato;
     if (name === 'su') ornament.from = below;
     else if (name === 'sd') ornament.from = above;
     else if (name === 'sr') ornament.turn = above;
@@ -170,6 +195,7 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
     else if (ROLLS.has(name)) ornament.roll = 'full';
   }
   for (const { name, hui } of note.jianzi?.actions ?? []) {
+    ornament.vibrato = VIBRATO[name] ?? ornament.vibrato;
     if (name === 'chuo') ornament.from = below;
     else if (name === 'zhu') ornament.from = above;
     else if (name === 'jinfu') ornament.turn = above;
@@ -177,6 +203,7 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
     else if (hui && held?.hui && !held.harmonic) (ornament.through ??= []).push(stoppedInterval(hui) - stoppedInterval(held.hui));
   }
   for (const name of note.shakuhachi?.techniques ?? []) {
+    if (/yuri$|^mawashi$/.test(name)) ornament.vibrato = YURI;
     if (name === 'nayashi') ornament.from = -1;
     else if (name === 'merikomi') ornament.to = -1;
     else if (name === 'sori') ornament.to = 1;
@@ -262,6 +289,7 @@ interface Sounding {
   /** Where the string is held at that moment, in semitones from the start of the note. */
   offset: number;
   bend: BendPoint[];
+  vibrato: Vibrato[];
 }
 
 /** Joins up what one voice plays, in the order it is played. */
@@ -285,9 +313,10 @@ class Player {
       bendUntil(only, start);
       const target = midi[0]! - only.note.midi;
       const time = Math.min(SLIDE, (end - start) * 0.5);
-      if (target !== only.offset) only.bend.push({ at: start - only.note.start, semitones: only.offset }, { at: start + time - only.note.start, semitones: target });
+      const slides = target !== only.offset;
+      if (slides) only.bend.push({ at: start - only.note.start, semitones: only.offset }, { at: start + time - only.note.start, semitones: target });
       // The slide has been made, so what is left are movements around the new place.
-      Object.assign(only, { offset: target, since: start, ornament: { turn: ornament.turn } });
+      Object.assign(only, { offset: target, since: slides ? start + time : start, ornament: { turn: ornament.turn, vibrato: ornament.vibrato } });
       this.end = end;
       this.tied = note.tie;
       return;
@@ -307,7 +336,7 @@ class Player {
     const { trill, ...others } = ornament;
     const added = fresh.map((m): Sounding => ({
       note: { id: note.id, voice: this.voice, start: begin, duration: 0, midi: m, velocity },
-      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: []
+      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: [], vibrato: []
     }));
     this.sounding = [...kept, ...added];
     this.end = end;
@@ -361,18 +390,23 @@ function bendUntil(sounding: Sounding, end: number) {
     const time = Math.min(0.4, length * 0.4);
     move(length - time, time, sounding.offset + to);
   }
-  const { trill, roll } = sounding.ornament;
+  const { trill, roll, vibrato } = sounding.ornament;
+  if (vibrato) {
+    // A held note is steady at first.
+    const wait = from !== undefined ? Math.min(SLIDE, length * 0.4) : Math.min(0.15, length * 0.2);
+    if (length - wait > 0.15) sounding.vibrato.push({ at: start + wait, duration: length - wait, ...vibrato });
+  }
   sounding.ornament = { trill, roll };
 }
 
 /** The strokes of a tremolo and the notes of a trill, or else just the note. */
-function split({ note, ornament: { trill, roll }, bend }: Sounding): PlaybackNote[] {
+function split({ note, ornament: { trill, roll }, bend, vibrato }: Sounding): PlaybackNote[] {
   const { duration } = note;
   const rolling = roll === 'half' ? Math.min(HALF_ROLL, duration / 2) : duration;
   const each = roll ? STROKE : TRILL;
   // A trill ends on its own note, so it has an odd number.
   const count = roll ? Math.round(rolling / each) : trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1;
-  if (count < 2) return [bend.length ? { ...note, bend } : note];
+  if (count < 2) return [{ ...note, ...(bend.length && { bend }), ...(vibrato.length && { vibrato }) }];
   const step = rolling / count;
   return Array.from({ length: count }, (_, i): PlaybackNote => {
     const at = i * step;
@@ -381,6 +415,10 @@ function split({ note, ornament: { trill, roll }, bend }: Sounding): PlaybackNot
     return {
       ...note, start: note.start + at, duration: until - at, midi: note.midi + (trill !== undefined && i % 2 ? trill : 0),
       velocity: Math.max(1, Math.round(note.velocity * (i % 2 ? 0.85 : 1))),
+      // Single strokes are too short to swing, but a half roll rings on.
+      ...(vibrato.length && roll === 'half' && i === count - 1 && {
+        vibrato: vibrato.map(v => ({ ...v, at: Math.max(0, v.at - at), duration: Math.min(v.duration, v.at + v.duration - at) }))
+      }),
       ...((from || to) && { bend: [{ at: 0, semitones: from }, { at: until - at, semitones: to }] })
     };
   });

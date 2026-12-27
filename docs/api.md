@@ -119,7 +119,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, and `bend` for slides |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, `bend` for slides, and `vibrato` |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
 | `duration` | Length of the whole in seconds |
 
@@ -131,7 +131,8 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - A trill (`tr`) is a row of short notes that alternate with the next note of the major scale above. A tremolo (`trem`, `lun`, `yao`, `gun`) is a row of short repeated notes, and `banlun` one that stops after a moment. All of them have the `id` of the written note.
 - Slides are in `bend`, a list of points `{ at, semitones }`: how far the sound is from `midi`, `at` seconds from the start of the note. It moves evenly between points and stays at the last. `su` slides in from the pentatonic note below, `sd` from the one above, and `sr` goes up to it and back.
 - 减字 slide too: `绰` and `注` into the note, `进复` and `退复` away and back, and `上` and `下` to another 徽. A token without a stroke, such as `上七六` or `吟`, continues the note before it, under that note's `id`. For shakuhachi, `ナヤシ`, `スリ上`, `スリ下`, `メリ込`, `ソリ` and `オトシ` slide.
-- Other ornaments and techniques, such as `vib`, `da`, `gua` and `li`, are not played, nor are `rit`, `accel`, `cresc` and `dim`.
+- Vibrato is in `vibrato`, a list of `{ at, duration, rate, low, high }`: from `at`, the pitch swings `rate` times a second between `low` and `high`, in semitones on top of `bend`. It comes from `vib`, `pvib` and `qizhen`, from `吟` and `猱`, and from the `ユリ` techniques. It is left out within trills and tremolo.
+- Other ornaments and techniques, such as `da`, `gua` and `li`, are not played, nor are `rit`, `accel`, `cresc` and `dim`.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

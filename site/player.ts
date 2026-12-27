@@ -1,5 +1,5 @@
 /** Plays a score with sounds made on the spot, without samples. */
-import type { Playback, PlaybackNote, Score } from '../src/index.js';
+import type { Playback, PlaybackNote, Score, Vibrato } from '../src/index.js';
 
 /** `ringing` is the guqin, whose strings sound long enough to slide along. */
 type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
@@ -103,6 +103,8 @@ export class Player {
       const end = at + duration + 0.25;
       out.gain.setValueAtTime(loudness * 0.9, at);
       out.gain.setTargetAtTime(0, at + duration, 0.1);
+      const speed = frequency / own;
+      note.vibrato?.forEach(v => this.swing(source.playbackRate, v, at, speed * Math.LN2 / 12));
       source.connect(out);
       source.start(at);
       source.stop(end + 0.3);
@@ -121,16 +123,9 @@ export class Player {
     this.bend(tone.frequency, note, at, frequency);
     const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * (bowed ? 5 : 4)), Q: 0.8 });
     tone.connect(filter).connect(out);
-    if (duration > 0.35) {
-      // A held note starts to swing after a moment.
-      const swing = new OscillatorNode(context, { frequency: bowed ? 5.6 : 4.8 });
-      const depth = new GainNode(context, { gain: 0 });
-      depth.gain.setValueAtTime(0, at + 0.2);
-      depth.gain.linearRampToValueAtTime(bowed ? 16 : 8, at + 0.6);
-      swing.connect(depth).connect(tone.detune);
-      swing.start(at);
-      swing.stop(end + 0.3);
-    }
+    // Players let a held note swing a little even where nothing is written.
+    const natural: Vibrato[] = note.duration > 0.5 && !note.grace ? [{ at: 0.25, duration: note.duration - 0.25, rate: 5, low: -0.06, high: 0.06 }] : [];
+    (note.vibrato ?? natural).forEach(v => this.swing(tone.detune, v, at, 100));
     if (!bowed) {
       const breath = new AudioBufferSourceNode(context, { buffer: this.breath(), loop: true });
       const band = new BiquadFilterNode(context, { type: 'bandpass', frequency: frequency * 2, Q: 1.5 });
@@ -149,6 +144,27 @@ export class Player {
       if (!i) parameter.setValueAtTime(bent, at);
       parameter.exponentialRampToValueAtTime(bent, at + point.at / this.rate);
     });
+  }
+
+  /** Adds a vibrato to a frequency, detuning or speed; `unit` is what a semitone is there. Its rate does not follow the speed of playing. */
+  private swing(parameter: AudioParam, { at: from, duration, rate, low, high }: Vibrato, at: number, unit: number) {
+    const context = this.context!;
+    const start = at + from / this.rate;
+    const end = start + duration / this.rate;
+    const ease = Math.min(0.25, (end - start) / 3);
+    const wave = new OscillatorNode(context, { frequency: rate });
+    const middle = new ConstantSourceNode(context, { offset: 1 });
+    for (const [source, amount] of [[wave, (high - low) / 2], [middle, (high + low) / 2]] as const) {
+      if (!amount) continue;
+      const depth = new GainNode(context, { gain: 0 });
+      depth.gain.setValueAtTime(0, start);
+      depth.gain.linearRampToValueAtTime(amount * unit, start + ease);
+      depth.gain.setValueAtTime(amount * unit, end);
+      depth.gain.linearRampToValueAtTime(0, end + 0.05);
+      source.connect(depth).connect(parameter);
+      source.start(start);
+      source.stop(end + 0.1);
+    }
   }
 
   /** A plucked string by Karplus and Strong: a burst of noise that goes round and loses its edge. */
