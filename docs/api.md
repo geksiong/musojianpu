@@ -136,7 +136,9 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - `cresc` and `dim` work like a hairpin, for their own voice, until the next dynamic, hairpin or `dim`/`cresc`, or else to the end of the section.
 - `rit` and `accel` change the tempo evenly, for all voices, until the next `atempo`, `Q:` or `accel`/`rit`, or else to the end of the section (any barline other than `|`). They lead to the tempo of that `Q:` if it lies in their direction; otherwise `rit` slows to two thirds and `accel` speeds up to 1.4 times. `atempo` and a new section return to the last tempo given with `Q:`.
 - `gua` and `guadown` sweep over the pentatonic strings, up or down: from one end of a chord to the other, or into a single note from an octave away. The strings on the way ring as long as the note. `li` and `lidown` are a quick run up or down the major scale into the note, from an octave away. A sweep takes no more than half of its note, so it is shorter where there is no time. The notes on the way have `grace` and the `id` of the written note.
-- Other ornaments and techniques, such as `da`, `huazhi` and `arp`, are not played.
+- `huazhi` is a sweep down over four strings into the note, and `arp` spreads a chord from the lowest note to the highest.
+- `da` and `bo` touch the next note of the major scale below or above and come back, `die` starts from the one above, and `zeng` ends with a soft higher note. These quick notes have `grace`.
+- Other ornaments and techniques, such as `huashe`, `dtu` and `sao`, are not played.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

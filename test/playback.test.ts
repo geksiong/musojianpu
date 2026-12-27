@@ -319,6 +319,37 @@ describe('ornaments', () => {
     });
     it('sweeps once through tied notes', () => expect(run("!gua!1'~ 1'").length).toBe(6));
   });
+  describe('quick notes', () => {
+    const quick = (text: string) => play(text).notes.map(n => (n.grace ? -n.midi : n.midi));
+    it.each([
+      ['touches the note below', '!da!3', [-64, -62, 64]],
+      ['touches the note above', '!bo!3', [-64, -65, 64]],
+      ['starts from the note above', '!die!3', [-65, 64]],
+      ['ends with a higher note', '!zeng!3', [64, -67]],
+      ['come after written grace notes', '{1}!die!3', [-60, -65, 64]],
+      ['do nothing on a rest', '!da!0', []]
+    ])('%s', (_, text, expected) => expect(quick(text)).toEqual(expected));
+    it('stay within the written time', () => {
+      expect(times('!da!3 1')).toEqual([[0, 0.07], [0.07, 0.07], [0.14, 0.86], [1, 1]]);
+      expect(times('!da!3//')).toEqual([[0, 0.063], [0.063, 0.063], [0.125, 0.125]]);
+      const [note, end] = play('!zeng!3').notes;
+      expect([rounded(end!.start), rounded(end!.duration)]).toEqual([0.93, 0.07]);
+      expect(end!.velocity).toBeLessThan(note!.velocity);
+    });
+    it('spreads a chord from below', () => {
+      const { notes } = play("!arp![51'3] 2");
+      expect(notes.map(n => [n.midi, rounded(n.start), rounded(n.start + n.duration)])).toEqual([[64, 0, 1], [67, 0.07, 1], [72, 0.14, 1], [62, 1, 2]]);
+      expect(times('!arp!1')).toEqual([[0, 1]]);
+    });
+    it('runs down over a few strings, which ring on', () => {
+      const { notes } = play('!huazhi!1 -');
+      expect(notes.map(n => n.midi)).toEqual([69, 67, 64, 62, 60]);
+      expect(notes.every(n => rounded(n.start + n.duration) === 2)).toBe(true);
+      const chord = play('!huazhi![15]').notes;
+      expect(chord.map(n => n.midi).slice(0, 4)).toEqual([76, 74, 72, 69]);
+      expect(chord.slice(4).map(n => rounded(n.start))).toEqual([0.2, 0.2]);
+    });
+  });
   describe('vibrato', () => {
     const swings = (text: string) => play(text).notes.map(n => n.vibrato?.map(v => [rounded(v.at), rounded(v.duration), v.low, v.high]));
     it('begins a little into the note and lasts to its end, with extensions', () => {
