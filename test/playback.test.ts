@@ -67,6 +67,49 @@ describe('time', () => {
     expect(playback(parse('1'), { tempo: 120 }).duration).toBe(0.5);
     expect(playback(parse('Q:60\n1'), { tempo: 120 }).duration).toBe(1);
   });
+  describe('gradual changes', () => {
+    const lengths = (text: string) => play(text).events.map(e => rounded(e.duration));
+    const ln = (from: number, to: number, beats: number) => rounded(beats * Math.log(to / from) / (to - from));
+    it('slows down until atempo', () => {
+      const [a, b, c, d] = lengths('1 !rit!1 1 | !atempo!1 |');
+      expect([a, d]).toEqual([1, 1]);
+      expect(b).toBe(ln(1, 5 / 6, 1));
+      expect(c).toBe(ln(5 / 6, 2 / 3, 1));
+    });
+    it('speeds up, and goes on over barlines', () => {
+      expect(lengths('!accel!1 | 1 | !atempo!1')).toEqual([ln(1, 1.2, 1), ln(1.2, 1.4, 1), 1]);
+    });
+    it('leads to the next tempo if that lies ahead', () => {
+      expect(lengths('!rit!1 1 [Q:30] 1')).toEqual([ln(1, 0.75, 1), ln(0.75, 0.5, 1), 2]);
+      expect(lengths('!rit!1 | [Q:120] 1')).toEqual([ln(1, 2 / 3, 1), 0.5]);
+      expect(lengths('!accel!1 || [Q:120] 1')).toEqual([ln(1, 2, 1), 0.5]);
+    });
+    it.each(['!rit!1 || 1', '!rit!1 |: 1 :|', '!rit!1 :| 1'])('ends with the section: %s', text => {
+      const { events } = play(text);
+      expect(rounded(events[0]!.duration)).toBe(ln(1, 2 / 3, 1));
+      expect(rounded(events.at(-1)!.duration)).toBe(1);
+    });
+    it('slows down again when repeated', () => {
+      const [a, b, c, d] = lengths('1 !rit!1 :|');
+      expect([c, d]).toEqual([a, b]);
+      expect(b).toBeGreaterThan(1.2);
+    });
+    it('goes from one into the other, and back to the usual tempo', () => {
+      expect(lengths('!rit!1 !accel!1 !atempo!1')).toEqual([ln(1, 2 / 3, 1), ln(2 / 3, 2 / 3 * 1.4, 1), 1]);
+      expect(lengths('[Q:120] !rit!1 !atempo!1')[1]).toBe(0.5);
+    });
+    it('counts once for all voices', () => {
+      const one = play('[V:1] !rit!1 1 |]\n[V:2] 3 3 |]');
+      const both = play('[V:1] !rit!1 1 |]\n[V:2] !rit!3 !rit!3 |]');
+      expect(both.events).toEqual(one.events);
+      expect(rounded(one.duration)).toBe(ln(1, 2 / 3, 2));
+    });
+    it('goes together with a fermata and long notes', () => {
+      expect(lengths('!rit!1 - !fermata!1 |]')).toEqual([ln(1, 8 / 9, 1), ln(8 / 9, 7 / 9, 1), rounded(1.75 * 9 * Math.log(7 / 6))]);
+      expect(rounded(play('!rit!1 - - |]').notes[0]!.duration)).toBe(ln(1, 2 / 3, 3));
+      expect(lengths('1 !rit!- |]')).toEqual([1, ln(1, 2 / 3, 1)]);
+    });
+  });
   it('holds a fermata with its extensions, for all voices', () => {
     expect(times('1 H2 - 3')).toEqual([[0, 1], [1, 3.5], [4.5, 1]]);
     expect(play('[V:1] H1 | 1 |\n[V:2] 1/ 1/ | 1 |').notes.filter(n => n.voice === '2').map(n => n.start)).toEqual([0, 0.875, 1.75]);

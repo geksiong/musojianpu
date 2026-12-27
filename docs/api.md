@@ -132,7 +132,8 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - Slides are in `bend`, a list of points `{ at, semitones }`: how far the sound is from `midi`, `at` seconds from the start of the note. It moves evenly between points and stays at the last. `su` slides in from the pentatonic note below, `sd` from the one above, and `sr` goes up to it and back.
 - 减字 slide too: `绰` and `注` into the note, `进复` and `退复` away and back, and `上` and `下` to another 徽. A token without a stroke, such as `上七六` or `吟`, continues the note before it, under that note's `id`. For shakuhachi, `ナヤシ`, `スリ上`, `スリ下`, `メリ込`, `ソリ` and `オトシ` slide.
 - Vibrato is in `vibrato`, a list of `{ at, duration, rate, low, high }`: from `at`, the pitch swings `rate` times a second between `low` and `high`, in semitones on top of `bend`. It comes from `vib`, `pvib` and `qizhen`, from `吟` and `猱`, and from the `ユリ` techniques. It is left out within trills and tremolo.
-- Other ornaments and techniques, such as `da`, `gua` and `li`, are not played, nor are `rit`, `accel`, `cresc` and `dim`.
+- `rit` and `accel` change the tempo evenly, for all voices, until the next `atempo`, `Q:` or `accel`/`rit`, or else to the end of the section (any barline other than `|`). They lead to the tempo of that `Q:` if it lies in their direction; otherwise `rit` slows to two thirds and `accel` speeds up to 1.4 times. `atempo` and a new section return to the last tempo given with `Q:`.
+- Other ornaments and techniques, such as `da`, `gua` and `li`, are not played, nor are `cresc` and `dim`.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

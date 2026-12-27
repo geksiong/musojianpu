@@ -64,6 +64,8 @@ const GRACE = 0.11;
 const SLASHED_GRACE = 0.07;
 const DYNAMICS: Record<string, number> = { ppp: 20, pp: 34, p: 48, mp: 62, mf: 76, f: 92, ff: 108, fff: 120 };
 const HAIRPIN = 18;
+/** How far a rit or accel changes the tempo, unless the score says where it leads. */
+const GRADUAL: Record<string, number> = { rit: 2 / 3, accel: 1.4 };
 /** Seconds for each note of a trill and each stroke of a tremolo. */
 const TRILL = 0.075;
 const STROKE = 0.08;
@@ -89,13 +91,12 @@ const GLIDES = new Set<JianziActionName>(['shang', 'xia', 'chuo', 'zhu', 'yin', 
 export function playback(score: Score, options: PlaybackOptions = {}): Playback {
   const voices = score.voices.map(({ id }) => readVoice(score, id)).filter(v => v.bars.size);
   const numbers = [...new Set(voices.flatMap(v => [...v.bars.keys()]))].sort((a, b) => a - b);
-  let tempo = quarters(score.header.tempo) ?? (options.tempo && options.tempo > 0 ? options.tempo : 80);
-  const bars = numbers.map((n): Bar => {
-    const measures = voices.flatMap(v => v.bars.get(n) ?? []);
-    const clock = timeBar(measures, tempo);
-    tempo = clock.tempo;
+  const tempo = quarters(score.header.tempo) ?? (options.tempo && options.tempo > 0 ? options.tempo : 80);
+  const together = numbers.map(n => voices.flatMap(v => v.bars.get(n) ?? []));
+  const clocks = timeBars(together, tempo);
+  const bars = together.map((measures, i): Bar => {
     return {
-      at: clock.at, length: clock.length,
+      ...clocks[i]!,
       opens: measures.some(m => m.startBarline === '|:'), closes: measures.some(m => m.endBarline === ':|'),
       endsSection: measures.some(m => m.endBarline && m.endBarline !== '|'),
       endings: readEndings(measures.find(m => m.volta !== undefined)?.volta),
@@ -433,48 +434,105 @@ const bendAt = (bend: BendPoint[], at: number): number => {
 
 // ---- Time ----
 
-/** Turns beats of a bar into seconds, for all voices together: a tempo or fermata in one of them counts for everyone. */
-function timeBar(measures: Measure[], tempoBefore: number) {
-  const tempos: { from: Fraction; bpm: number }[] = [{ from: frac(0), bpm: tempoBefore }];
-  const holds: { from: Fraction; to: Fraction }[] = [];
-  let length = frac(0);
-  for (const m of measures) {
-    let time = frac(0);
-    let hold: { from: Fraction; to: Fraction } | undefined;
-    for (const item of m.items) {
-      if (item.kind === 'change') {
-        const bpm = quarters(item.tempo);
-        if (bpm) tempos.push({ from: time, bpm });
-        continue;
-      }
-      const from = time;
-      time = add(time, item.duration);
-      if (item.decorations.some(d => d.name === 'fermata')) holds.push(hold = { from, to: time });
-      else if (item.kind === 'extension' && hold) hold.to = time;
-      else hold = undefined;
-    }
-    if (compare(time, length) > 0) length = time;
-  }
-  tempos.sort((a, b) => compare(a.from, b.from));
+interface TempoChange {
+  bar: number;
+  from: Fraction;
+  /** `end` is the end of a section. Several at one place count in this order. */
+  kind: 'end' | 'tempo' | 'atempo' | 'rit' | 'accel';
+  bpm?: number;
+}
+const TEMPO_CHANGES: TempoChange['kind'][] = ['end', 'tempo', 'atempo', 'rit', 'accel'];
 
-  const cuts = [frac(0), length, ...tempos.map(t => t.from), ...holds.flatMap(h => [h.from, h.to])].sort(compare);
-  const pieces: { from: number; to: number; seconds: number }[] = [];
-  let seconds = 0;
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    const [from, to] = [cuts[i]!, cuts[i + 1]!];
-    if (!compare(from, to)) continue;
-    const { bpm } = tempos.findLast(t => compare(t.from, from) <= 0)!;
-    const held = holds.some(h => compare(h.from, from) <= 0 && compare(h.to, to) >= 0);
-    const each = 60 / bpm * (held ? FERMATA : 1);
-    pieces.push({ from: toNumber(from), to: seconds, seconds: each });
-    seconds += (toNumber(to) - toNumber(from)) * each;
-  }
-  const at = (time: Fraction): number => {
-    const t = toNumber(time);
-    const piece = pieces.findLast(p => p.from <= t);
-    return piece ? piece.to + (t - piece.from) * piece.seconds : 0;
+/** Turns the beats of each bar into seconds, for all voices together: a tempo or fermata in one of them counts for everyone. */
+function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'length'>[] {
+  const changes: TempoChange[] = [];
+  const read = bars.map((measures, bar) => {
+    const holds: { from: Fraction; to: Fraction }[] = [];
+    let length = frac(0);
+    for (const m of measures) {
+      let time = frac(0);
+      let hold: { from: Fraction; to: Fraction } | undefined;
+      for (const item of m.items) {
+        if (item.kind === 'change') {
+          const bpm = quarters(item.tempo);
+          if (bpm) changes.push({ bar, from: time, kind: 'tempo', bpm });
+          continue;
+        }
+        const from = time;
+        time = add(time, item.duration);
+        for (const { name } of item.decorations) {
+          if (name === 'rit' || name === 'accel' || name === 'atempo') changes.push({ bar, from, kind: name });
+        }
+        if (item.decorations.some(d => d.name === 'fermata')) holds.push(hold = { from, to: time });
+        else if (item.kind === 'extension' && hold) hold.to = time;
+        else hold = undefined;
+      }
+      if (compare(time, length) > 0) length = time;
+    }
+    if (measures.some(m => m.startBarline === '|:')) changes.push({ bar, from: frac(0), kind: 'end' });
+    if (bar + 1 === bars.length || measures.some(m => m.endBarline && m.endBarline !== '|')) changes.push({ bar: bar + 1, from: frac(0), kind: 'end' });
+    return { holds, length };
+  });
+  changes.sort((a, b) => a.bar - b.bar || compare(a.from, b.from) || TEMPO_CHANGES.indexOf(a.kind) - TEMPO_CHANGES.indexOf(b.kind));
+
+  /** In quarter notes from the start of the score. */
+  const starts = [0];
+  for (const { length } of read) starts.push(starts.at(-1)! + toNumber(length));
+  const place = (c: TempoChange) => starts[c.bar]! + toNumber(c.from);
+
+  /** What `atempo` and a new section return to. */
+  let usual = firstTempo;
+  let now = firstTempo;
+  let gradual: { kind: 'rit' | 'accel'; from: number; to: number; begin: number; target: number } | undefined;
+  const tempoAt = (at: number) => {
+    if (!gradual) return now;
+    const { from, to, begin, target } = gradual;
+    return to > from ? begin + (target - begin) * Math.min(1, (at - from) / (to - from)) : begin;
   };
-  return { at, length, tempo: tempos.at(-1)!.bpm };
+  let next = 0;
+  /** Takes in the changes up to a place. */
+  const follow = (bar: number, from: Fraction) => {
+    for (let c = changes[next]; c && (c.bar < bar || (c.bar === bar && compare(c.from, from) <= 0)); c = changes[++next]) {
+      const { kind } = c;
+      if (kind !== 'rit' && kind !== 'accel') {
+        now = usual = c.bpm ?? usual;
+        gradual = undefined;
+      } else if (gradual?.kind !== kind) {
+        // Written again on the way, or in another voice, it is still the same one.
+        const to = place(changes.slice(next + 1).find(o => o.kind !== kind)!);
+        const begin = tempoAt(place(c));
+        const slower = kind === 'rit';
+        const lead = changes.find(o => o.bpm && Math.abs(place(o) - to) < 1e-6)?.bpm;
+        const target = lead && (slower ? lead < begin : lead > begin) ? lead : begin * GRADUAL[kind]!;
+        gradual = { kind, from: place(c), to, begin, target };
+      }
+    }
+  };
+
+  return read.map(({ holds, length }, bar) => {
+    const cuts = [frac(0), length, ...changes.filter(c => c.bar === bar).map(c => c.from), ...holds.flatMap(h => [h.from, h.to])].sort(compare);
+    const pieces: { from: number; seconds: (beats: number) => number; before: number }[] = [];
+    let before = 0;
+    cuts.forEach((from, i) => {
+      follow(bar, from);
+      const to = cuts[i + 1];
+      if (!to || !compare(from, to)) return;
+      const beats = toNumber(to) - toNumber(from);
+      const begin = tempoAt(starts[bar]! + toNumber(from));
+      const change = (tempoAt(starts[bar]! + toNumber(to)) - begin) / beats;
+      const held = holds.some(h => compare(h.from, from) <= 0 && compare(h.to, to) >= 0) ? FERMATA : 1;
+      // The tempo changes evenly with the beats, which adds up to a logarithm.
+      const seconds = (b: number) => held * (change ? 60 / change * Math.log(1 + change * b / begin) : b * (60 / begin));
+      pieces.push({ from: toNumber(from), seconds, before });
+      before += seconds(beats);
+    });
+    const at = (time: Fraction): number => {
+      const t = toNumber(time);
+      const piece = pieces.findLast(p => p.from <= t);
+      return piece ? piece.before + piece.seconds(t - piece.from) : 0;
+    };
+    return { at, length };
+  });
 }
 
 /** Quarter notes per minute. */
