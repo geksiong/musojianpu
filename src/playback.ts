@@ -1,7 +1,7 @@
 /** Works out what a score sounds like: which notes, when and how loud, with repeats played out. */
 import { add, compare, frac, toNumber, type Fraction } from './fraction.js';
 import { fluteTonic, JianziReader, openStrings, stoppedInterval, tonic, toMidi, type HeldString } from './jianzi.js';
-import type { GraceGroup, JianziActionName, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
+import type { GraceGroup, Hairpin, JianziActionName, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
 import { joinBars } from './voices.js';
 
 export interface PlaybackNote {
@@ -14,11 +14,20 @@ export interface PlaybackNote {
   midi: number;
   /** 1 to 127, as in MIDI. */
   velocity: number;
+  /** For notes that get louder or softer while they sound, in order of time. Starts at `velocity`, moves evenly from point to point, and stays at the last. */
+  swell?: SwellPoint[];
   grace?: true;
   /** For slides: how far the sound is from `midi`, in order of time. It moves evenly from point to point, and stays at the last. */
   bend?: BendPoint[];
   /** Comes on top of `bend`. More than one only where a guqin note changes on the way. */
   vibrato?: Vibrato[];
+}
+
+/** Two points at the same time are a sudden change. */
+export interface SwellPoint {
+  /** Seconds from the start of the note. */
+  at: number;
+  velocity: number;
 }
 
 /** The pitch swings between `low` and `high`, in semitones from where it would be. */
@@ -116,14 +125,16 @@ export function playback(score: Score, options: PlaybackOptions = {}): Playback 
       let time = frac(0);
       for (const item of voice.bars.get(numbers[b]!)?.items ?? []) {
         if (item.kind === 'change') continue;
-        const start = from + at(time);
+        const begun = time;
         time = add(time, item.duration);
-        const end = from + at(time);
+        const start = from + at(toNumber(begun));
+        const end = from + at(toNumber(time));
         events.push({ id: item.id, voice: voice.id, start, duration: end - start });
-        if (item.kind === 'extension') player.hold(end);
-        else player.play(item, voice.sounds.get(item.id)!, start, end);
+        const levels = voice.levels.get(item.id)!.map(({ at: beats, velocity }) => ({ at: from + at(toNumber(begun) + beats), velocity }));
+        if (item.kind === 'extension') player.hold(end, levels);
+        else player.play(item, voice.sounds.get(item.id)!, start, end, levels);
       }
-      from += at(length);
+      from += at(toNumber(length));
     }
     player.finish();
     duration = Math.max(duration, from);
@@ -139,6 +150,8 @@ interface Sound {
   before: number[];
   after: number[];
   velocity: number;
+  /** How much louder an accent makes it. */
+  accent: number;
   ornament: Ornament;
   /** Reached by a guqin slide from the note before. */
   glides?: boolean;
@@ -165,6 +178,8 @@ interface VoiceMusic {
   bars: Map<number, Measure>;
   /** By note id. Keys and dynamics hold as written, however often a passage is repeated. */
   sounds: Map<string, Sound>;
+  /** How loud the voice is from the beginning to the end of each note, rest and `-`, by id. `at` is in beats from its start. */
+  levels: Map<string, SwellPoint[]>;
 }
 
 /** Pitch of the digit 1 without dots, in the register of the instrument. */
@@ -221,10 +236,8 @@ function readVoice(score: Score, id: string): VoiceMusic {
   const instrument = settings.instrument ?? (hasJianzi ? 'guqin' : undefined);
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
-  const position = new Map<string, number>();
-  /** Where `cresc` and `dim` are written, and the last note of each section. */
-  const words = new Map<number, 'crescendo' | 'diminuendo'>();
-  const lasts = new Set<number>();
+  const moments: Moment[] = [];
+  let beats = 0;
   const reader = new JianziReader();
   const open = openStrings(settings.strings, firstKey);
   let key = firstKey;
@@ -233,14 +246,18 @@ function readVoice(score: Score, id: string): VoiceMusic {
     for (const m of block.measures) {
       const begun = bars.get(m.number);
       bars.set(m.number, begun ? joinBars(begun, m) : m);
-      if (m.startBarline === '|:') lasts.add(written.length - 1);
+      if (m.startBarline === '|:' && moments.length) moments.at(-1)!.last = true;
       for (const item of m.items) {
         if (item.kind === 'change') key = item.key ?? key;
-        else position.set(item.id, item.kind === 'note' ? written.length : written.length - 1);
-        if (item.kind !== 'change') {
-          for (const { name } of item.decorations) {
-            if (name === 'cresc' || name === 'dim') words.set(position.get(item.id)!, name === 'cresc' ? 'crescendo' : 'diminuendo');
-          }
+        else {
+          const start = beats;
+          beats += toNumber(item.duration);
+          const names = item.decorations.map(d => d.name);
+          moments.push({
+            id: item.id, start, end: beats, note: item.kind === 'note' ? written.length : written.length - 1,
+            given: names.map(name => DYNAMICS[name]).find(v => v !== undefined),
+            word: names.includes('cresc') ? 'crescendo' : names.includes('dim') ? 'diminuendo' : undefined
+          });
         }
         if (item.kind !== 'note') continue;
         const one = middleOne(key, instrument);
@@ -252,60 +269,150 @@ function readVoice(score: Score, id: string): VoiceMusic {
         if (jianzi) reader.read(jianzi, open);
         written.push({
           note: item, sound: {
-            midi, before: group(item.graceBefore), after: group(item.graceAfter), velocity: 0,
+            midi, before: group(item.graceBefore), after: group(item.graceAfter), velocity: 0, accent: 0,
             ornament: readOrnament(item, midi[0], one, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined),
             glides: !plucked && jianzi.actions.length > 0 && jianzi.actions.every(a => GLIDES.has(a.name))
           }
         });
       }
-      if (m.endBarline && m.endBarline !== '|') lasts.add(written.length - 1);
+      if (m.endBarline && m.endBarline !== '|' && moments.length) moments.at(-1)!.last = true;
     }
   }
 
-  const given = written.map(({ note }) => note.decorations.map(d => DYNAMICS[d.name]).find(v => v !== undefined));
-  const hairpins = score.hairpins.flatMap(({ type, start, end }) => {
-    const from = position.get(start);
-    const to = position.get(end);
-    return from === undefined || to === undefined || to <= from ? [] : [{ type, from, to }];
-  });
-  let level = DYNAMICS.mf!;
-  let swell: { type: 'crescendo' | 'diminuendo'; from: number; to: number; begin: number; target: number } | undefined;
-  /** A word lasts until the next dynamic, hairpin or opposite word, or the end of the section. */
-  const wordFrom = (from: number) => {
-    const type = words.get(from);
-    if (!type || (swell && (swell.type === type || from < swell.to))) return undefined;
-    let to = from;
-    while (to + 1 < written.length && !lasts.has(to)) {
-      const next = given[to + 1];
-      // A dynamic that goes the other way starts afresh.
-      if (next !== undefined && (type === 'crescendo' ? next <= level : next >= level)) break;
-      to++;
-      if (next !== undefined || hairpins.some(h => h.from === to) || (words.get(to) ?? type) !== type) break;
-    }
-    return to > from ? { type, from, to } : undefined;
+  const levels = readLevels(moments, score.hairpins);
+  for (const { id, note } of moments) {
+    const own = written[note];
+    if (own?.note.id !== id) continue;
+    const { sound } = own;
+    const has = (name: string) => own.note.decorations.some(d => d.name === name);
+    sound.accent = has('sfz') ? 30 : has('accent') ? 16 : 0;
+    sound.velocity = audible(levels.get(id)![0]!.velocity + sound.accent);
+  }
+  return { id, bars, levels, sounds: new Map(written.map(({ note, sound }) => [note.id, sound])) };
+}
+
+const audible = (velocity: number) => Math.round(Math.min(127, Math.max(10, velocity)));
+
+/** A note, rest or `-` as it is written, for working out how loud it is. */
+interface Moment {
+  id: string;
+  /** In beats from the start of the voice. */
+  start: number;
+  end: number;
+  /** Which note it is or belongs to. */
+  note: number;
+  given?: number;
+  /** `cresc` and `dim`. */
+  word?: Hairpin['type'];
+  /** At the end of a section. */
+  last?: boolean;
+}
+
+/** Follows dynamics, hairpins, `cresc` and `dim` through a voice. */
+function readLevels(moments: Moment[], hairpins: Hairpin[]): Map<string, SwellPoint[]> {
+  const index = new Map(moments.map((m, i) => [m.id, i]));
+  const opens = new Map<number, { type: Hairpin['type']; end: number }>();
+  for (const { type, start, end } of hairpins) {
+    const [from, to] = [index.get(start), index.get(end)];
+    if (from !== undefined && to !== undefined && to >= from) opens.set(from, { type, end: to });
+  }
+  /** Where a swell stops: as its last note begins, or if it has no other note, at the end of it. */
+  const until = (from: number, end: number) => {
+    const { note, start, end: over } = moments[end]!;
+    if (end > from && (opens.has(end) || moments[end]!.given !== undefined)) return start;
+    return note === moments[from]!.note || moments[end - 1]?.note === note ? over : start;
   };
-  const loudness = (i: number) => (swell ? swell.begin + (swell.target - swell.begin) * (i - swell.from) / (swell.to - swell.from) : level);
-  written.forEach(({ note, sound }, i) => {
-    if (swell && i > swell.to) {
+  /** A word lasts until the next dynamic, hairpin or opposite word, or the end of the section. */
+  const wordFrom = (from: number, type: Hairpin['type'], level: number) => {
+    let end = from;
+    while (end + 1 < moments.length && !moments[end]!.last) {
+      const { given, word } = moments[end + 1]!;
+      // A dynamic that goes the other way starts afresh.
+      if (given !== undefined && !leads(type, level, given)) break;
+      end++;
+      if (given !== undefined || opens.has(end) || (word && word !== type)) return { end, to: moments[end]!.start };
+    }
+    const { note } = moments[end]!;
+    return { end, to: note === moments[from]!.note ? moments[end]!.end : moments.find(m => m.note === note)!.start };
+  };
+
+  const points: SwellPoint[] = [];
+  let level = DYNAMICS.mf!;
+  let swell: { type: Hairpin['type']; word: boolean; from: number; to: number; begin: number; target: number } | undefined;
+  let hairpin: { type: Hairpin['type']; end: number } | undefined;
+  const levelAt = (at: number) => (swell ? swell.begin + (swell.target - swell.begin) * Math.min(1, (at - swell.from) / (swell.to - swell.from)) : level);
+  moments.forEach(({ start, given, word }, i) => {
+    if (swell && start >= swell.to - 1e-9) {
       level = swell.target;
+      points.push({ at: swell.to, velocity: level });
       swell = undefined;
     }
-    level = given[i] ?? level;
-    const opening = hairpins.find(h => h.from === i) ?? wordFrom(i);
-    if (opening) {
-      // Where one swell meets the next, it goes on from what was reached.
-      level = given[i] ?? loudness(i);
-      const louder = opening.type === 'crescendo';
-      const target = given[opening.to] ?? given[opening.to + 1];
-      // A dynamic that goes the other way belongs to what comes next.
-      const reached = target !== undefined && (louder ? target > level : target < level) ? target : level + (louder ? HAIRPIN : -HAIRPIN);
-      swell = { ...opening, begin: level, target: reached };
-    }
-    const now = loudness(i);
-    const has = (name: string) => note.decorations.some(d => d.name === name);
-    sound.velocity = Math.round(Math.min(127, Math.max(10, now + (has('sfz') ? 30 : has('accent') ? 16 : 0))));
+    if (hairpin && i >= hairpin.end) hairpin = undefined;
+    const opened = opens.get(i);
+    hairpin = opened ?? hairpin;
+    // A dynamic on the way is passed through, and the hairpin goes on from there.
+    const goesOn = opened ?? (given !== undefined ? hairpin : undefined);
+    const type = goesOn?.type ?? (word && !hairpin && !(swell?.word && swell.type === word) ? word : undefined);
+    if (given === undefined && !type) return;
+    points.push({ at: start, velocity: levelAt(start) });
+    level = given ?? levelAt(start);
+    points.push({ at: start, velocity: level });
+    swell = undefined;
+    if (!type) return;
+    let end: number;
+    let to: number;
+    if (goesOn) {
+      const stop = moments.findIndex((m, n) => n > i && n <= goesOn.end && m.given !== undefined);
+      end = stop < 0 ? goesOn.end : stop;
+      to = until(i, end);
+    } else ({ end, to } = wordFrom(i, type, level));
+    if (to <= start) return;
+    // A dynamic that goes the other way belongs to what comes next.
+    const lead = moments[end]!.given !== undefined && end > i ? moments[end]!.given : moments[end + 1]?.given;
+    const target = lead !== undefined && leads(type, level, lead) ? lead : level + (type === 'crescendo' ? HAIRPIN : -HAIRPIN);
+    swell = { type, word: !goesOn, from: start, to, begin: level, target };
   });
-  return { id, bars, sounds: new Map(written.map(({ note, sound }) => [note.id, sound])) };
+  if (swell) points.push({ at: swell.to, velocity: swell.target });
+
+  const levels = new Map<string, SwellPoint[]>();
+  let next = 0;
+  for (const { id, start, end } of moments) {
+    // Points before this one are over, except the last, where the level comes from.
+    while (next + 1 < points.length && points[next + 1]!.at <= start) next++;
+    const near: SwellPoint[] = [];
+    for (let i = next; i < points.length; i++) {
+      near.push(points[i]!);
+      if (points[i]!.at >= end) break;
+    }
+    levels.set(id, cut(near.length ? near : [{ at: 0, velocity: DYNAMICS.mf! }], start, end).map(p => ({ at: p.at - start, velocity: p.velocity })));
+  }
+  return levels;
+}
+
+const leads = (type: Hairpin['type'], level: number, to: number) => (type === 'crescendo' ? to > level : to < level);
+
+/** The part of a swell between two times, with a point at either end. */
+function cut(points: SwellPoint[], from: number, to: number): SwellPoint[] {
+  const at = (time: number, after: boolean) => {
+    const next = points.findIndex(p => (after ? p.at > time : p.at >= time));
+    if (next <= 0) return points.at(next)!.velocity;
+    const [a, b] = [points[next - 1]!, points[next]!];
+    return a.velocity + (b.velocity - a.velocity) * (time - a.at) / (b.at - a.at);
+  };
+  return [{ at: from, velocity: at(from, true) }, ...points.filter(p => p.at > from && p.at < to), { at: to, velocity: at(to, false) }];
+}
+
+/** A swell for a note, without the points that change nothing. None if it stays as loud as it is. */
+function swellOf(points: SwellPoint[], start: number): Pick<PlaybackNote, 'swell'> {
+  const kept: SwellPoint[] = [];
+  const distinct = points.filter((p, i) => !i || p.at > points[i - 1]!.at + 1e-9 || Math.abs(p.velocity - points[i - 1]!.velocity) > 1e-6);
+  distinct.forEach((p, i) => {
+    const [a, b] = [kept.at(-1), distinct[i + 1]];
+    if (a && b && p.at > a.at && b.at > p.at && Math.abs(a.velocity + (b.velocity - a.velocity) * (p.at - a.at) / (b.at - a.at) - p.velocity) < 0.01) return;
+    kept.push(p);
+  });
+  const swell = kept.map(p => ({ at: Math.max(0, p.at - start), velocity: audible(p.velocity) }));
+  return swell.some(p => p.velocity !== swell[0]!.velocity) ? { swell } : {};
 }
 
 /** A note that has begun and not yet ended. */
@@ -318,6 +425,9 @@ interface Sounding {
   offset: number;
   bend: BendPoint[];
   vibrato: Vibrato[];
+  /** In seconds of the whole. */
+  levels: SwellPoint[];
+  accent: number;
 }
 
 /** Joins up what one voice plays, in the order it is played. */
@@ -330,11 +440,12 @@ class Player {
 
   constructor(private voice: string, private notes: PlaybackNote[]) {}
 
-  hold(end: number) {
+  hold(end: number, levels: SwellPoint[]) {
     this.end = end;
+    for (const s of this.sounding) s.levels.push(...levels);
   }
 
-  play(note: Note, sound: Sound, start: number, end: number) {
+  play(note: Note, sound: Sound, start: number, end: number, levels: SwellPoint[]) {
     const { velocity, midi, before, ornament } = sound;
     const [only] = this.sounding;
     if (sound.glides && !before.length && !this.after && only && this.sounding.length === 1 && midi.length === 1) {
@@ -345,7 +456,7 @@ class Player {
       if (slides) only.bend.push({ at: start - only.note.start, semitones: only.offset }, { at: start + time - only.note.start, semitones: target });
       // The slide has been made, so what is left are movements around the new place.
       Object.assign(only, { offset: target, since: slides ? start + time : start, ornament: { turn: ornament.turn, vibrato: ornament.vibrato } });
-      this.end = end;
+      this.hold(end, levels);
       this.tied = note.tie;
       return;
     }
@@ -364,10 +475,10 @@ class Player {
     const { trill, ...others } = ornament;
     const added = fresh.map((m): Sounding => ({
       note: { id: note.id, voice: this.voice, start: begin, duration: 0, midi: m, velocity },
-      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: [], vibrato: []
+      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: [], vibrato: [], levels: [], accent: sound.accent
     }));
     this.sounding = [...kept, ...added];
-    this.end = end;
+    this.hold(end, levels);
     this.tied = note.tie;
     this.short = note.decorations.some(d => d.name === 'stacc' || d.name === 'spicc');
     this.after = sound.after.length ? { note, sound } : undefined;
@@ -428,21 +539,27 @@ function bendUntil(sounding: Sounding, end: number) {
 }
 
 /** The strokes of a tremolo and the notes of a trill, or else just the note. */
-function split({ note, ornament: { trill, roll }, bend, vibrato }: Sounding): PlaybackNote[] {
-  const { duration } = note;
+function split({ note, ornament: { trill, roll }, bend, vibrato, levels, accent }: Sounding): PlaybackNote[] {
+  const { start, duration } = note;
+  const swell = (from: number, to: number) => cut(levels, start + from, start + to).map(p => ({ ...p, velocity: p.velocity + accent }));
+  const whole = swell(0, duration);
+  note.velocity = audible(whole[0]!.velocity);
   const rolling = roll === 'half' ? Math.min(HALF_ROLL, duration / 2) : duration;
   const each = roll ? STROKE : TRILL;
   // A trill ends on its own note, so it has an odd number.
   const count = roll ? Math.round(rolling / each) : trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1;
-  if (count < 2) return [{ ...note, ...(bend.length && { bend }), ...(vibrato.length && { vibrato }) }];
+  if (count < 2) return [{ ...note, ...swellOf(whole, start), ...(bend.length && { bend }), ...(vibrato.length && { vibrato }) }];
   const step = rolling / count;
   return Array.from({ length: count }, (_, i): PlaybackNote => {
     const at = i * step;
     const until = i === count - 1 ? duration : at + step;
+    // Every stroke is as loud as the swell is by then.
+    const part = swell(at, until);
     const [from, to] = [bendAt(bend, at), bendAt(bend, until)];
     return {
       ...note, start: note.start + at, duration: until - at, midi: note.midi + (trill !== undefined && i % 2 ? trill : 0),
-      velocity: Math.max(1, Math.round(note.velocity * (i % 2 ? 0.85 : 1))),
+      velocity: Math.max(1, Math.round(audible(part[0]!.velocity) * (i % 2 ? 0.85 : 1))),
+      ...(roll === 'half' && i === count - 1 && swellOf(part.map(p => ({ ...p, velocity: p.velocity * (i % 2 ? 0.85 : 1) })), start + at)),
       // Single strokes are too short to swing, but a half roll rings on.
       ...(vibrato.length && roll === 'half' && i === count - 1 && {
         vibrato: vibrato.map(v => ({ ...v, at: Math.max(0, v.at - at), duration: Math.min(v.duration, v.at + v.duration - at) }))
@@ -553,8 +670,7 @@ function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'leng
       pieces.push({ from: toNumber(from), seconds, before });
       before += seconds(beats);
     });
-    const at = (time: Fraction): number => {
-      const t = toNumber(time);
+    const at = (t: number): number => {
       const piece = pieces.findLast(p => p.from <= t);
       return piece ? piece.before + piece.seconds(t - piece.from) : 0;
     };
@@ -569,7 +685,7 @@ const quarters = (tempo: Tempo | undefined) => (tempo?.bpm ? tempo.bpm * (tempo.
 
 interface Bar {
   /** Seconds from the start of the bar to a beat of it. */
-  at: (time: Fraction) => number;
+  at: (beats: number) => number;
   length: Fraction;
   opens: boolean;
   closes: boolean;

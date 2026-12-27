@@ -119,7 +119,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, `bend` for slides, and `vibrato` |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, `swell` for notes that get louder or softer, `bend` for slides, and `vibrato` |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
 | `duration` | Length of the whole in seconds |
 
@@ -132,6 +132,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - Slides are in `bend`, a list of points `{ at, semitones }`: how far the sound is from `midi`, `at` seconds from the start of the note. It moves evenly between points and stays at the last. `su` slides in from the pentatonic note below, `sd` from the one above, and `sr` goes up to it and back.
 - 减字 slide too: `绰` and `注` into the note, `进复` and `退复` away and back, and `上` and `下` to another 徽. A token without a stroke, such as `上七六` or `吟`, continues the note before it, under that note's `id`. For shakuhachi, `ナヤシ`, `スリ上`, `スリ下`, `メリ込`, `ソリ` and `オトシ` slide.
 - Vibrato is in `vibrato`, a list of `{ at, duration, rate, low, high }`: from `at`, the pitch swings `rate` times a second between `low` and `high`, in semitones on top of `bend`. It comes from `vib`, `pvib` and `qizhen`, from `吟` and `猱`, and from the `ユリ` techniques. It is left out within trills and tremolo.
+- A note that gets louder or softer while it sounds has a `swell`, a list of points `{ at, velocity }` that starts at its `velocity`; two points at the same time are a sudden change. A hairpin arrives as its last note begins, or at the end of a `-` if that is where it closes, so `!<(!1 - !<)!!>(!- !>)!-` swells and fades. Dynamics on a `-` count too. A plucked string cannot swell, so leave `swell` out for those.
 - `cresc` and `dim` work like a hairpin, for their own voice, until the next dynamic, hairpin or `dim`/`cresc`, or else to the end of the section.
 - `rit` and `accel` change the tempo evenly, for all voices, until the next `atempo`, `Q:` or `accel`/`rit`, or else to the end of the section (any barline other than `|`). They lead to the tempo of that `Q:` if it lies in their direction; otherwise `rit` slows to two thirds and `accel` speeds up to 1.4 times. `atempo` and a new section return to the last tempo given with `Q:`.
 - Other ornaments and techniques, such as `da`, `gua` and `li`, are not played.

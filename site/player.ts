@@ -94,9 +94,10 @@ export class Player {
     const frequency = 440 * 2 ** ((note.midi - 69) / 12);
     const loudness = (note.velocity / 127) ** 1.6;
     const out = context.createGain();
-    out.connect(this.bus!);
     const timbre = this.timbres.get(note.voice);
     if (timbre === 'plucked' || timbre === 'ringing') {
+      // Once plucked, a string can only fade by itself.
+      out.connect(this.bus!);
       const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing');
       const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
       this.bend(source.playbackRate, note, at, frequency / own);
@@ -111,6 +112,13 @@ export class Player {
       return;
     }
 
+    const swell = context.createGain();
+    out.connect(swell).connect(this.bus!);
+    note.swell?.forEach((point, i) => {
+      const gain = (point.velocity / note.velocity) ** 1.6;
+      if (!i) swell.gain.setValueAtTime(gain, at);
+      swell.gain.linearRampToValueAtTime(gain, at + point.at / this.rate);
+    });
     const bowed = timbre === 'bowed';
     const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 4);
     const peak = loudness * (bowed ? 0.2 : 0.34);

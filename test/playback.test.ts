@@ -194,6 +194,43 @@ describe('loudness', () => {
   it('takes cresc and dim for one voice only', () => {
     expect(play('[V:1] !cresc!1 1\n[V:2] 3 3').notes.filter(n => n.midi === 64).map(n => n.velocity)).toEqual([76, 76]);
   });
+  describe('within a note', () => {
+    const swells = (text: string) => play(text).notes.map(n => n.swell?.map(p => [rounded(p.at), p.velocity]));
+    it.each([
+      ['a hairpin on one held note', '!<(!1 - - !<)!- 2', [[[0, 76], [4, 94]], undefined]],
+      ['a swell and its fading', '!<(!1 - !<)!!>(!- !>)!-', [[[0, 76], [2, 94], [4, 76]]]],
+      ['a hairpin towards the next dynamic', '!p!!<(!1 !<)!- !f!2', [[[0, 48], [2, 92]], undefined]],
+      ['dim on the last note', '!dim!1 - |]', [[[0, 76], [2, 58]]]],
+      ['dim up to the next note', '!mp!1 !dim!2 !p!3 -', [undefined, [[0, 62], [1, 48]], undefined]],
+      ['dim from a -', '1 !dim!- - |]', [[[0, 76], [1, 76], [3, 58]]]],
+      ['a hairpin through several notes', '!<(!1 2 !<)!3 4', [[[0, 76], [1, 85]], [[0, 85], [1, 94]], undefined, undefined]],
+      ['a sudden change on a -', '!f!1 !p!-', [[[0, 92], [1, 92], [1, 48], [2, 48]]]],
+      ['a tie', '!<(!1~ | !<)!1 2', [[[0, 76], [1, 94], [2, 94]], undefined]],
+      ['an accent, on top', '!accent,<(!1 !<)!-', [[[0, 92], [2, 110]]]],
+      ['a hairpin that a dynamic divides', '!p!!<(!1 !mf!2 !<)!3', [[[0, 48], [1, 76]], [[0, 76], [1, 94]], undefined]],
+      ['only what is heard of a short note', '!stacc,<(!1 !<)!-', [[[0, 76], [1, 85]]]],
+      ['nothing that is steady', '!p!1 - !f!2~ | 2', [undefined, undefined]]
+    ])('follows %s', (_, text, expected) => expect(swells(text)).toEqual(expected));
+    it('goes by time, not by the number of notes', () => {
+      expect(play('!<(!1 - - 2 !<)!3').notes.map(n => n.velocity)).toEqual([76, 90, 94]);
+    });
+    it('makes the strokes of a tremolo louder', () => {
+      const { notes } = play('!trem,<(!1 !<)!-');
+      const strong = notes.filter((_, i) => i % 2 === 0).map(n => n.velocity);
+      expect(strong).toEqual([...strong].sort((a, b) => a - b));
+      expect(strong.at(-1)! - strong[0]!).toBeGreaterThan(15);
+      expect(notes.some(n => n.swell)).toBe(false);
+    });
+    it('starts after grace notes', () => {
+      const note = play('!<(!{2}1 !<)!-').notes.at(-1)!;
+      expect(note.swell![0]).toEqual({ at: 0, velocity: note.velocity });
+      expect(rounded(note.swell!.at(-1)!.at)).toBe(rounded(note.duration));
+    });
+    it('is there every time in a repeat', () => {
+      const [a, b] = swells('!<(!1 !<)!- :|');
+      expect(b).toEqual(a);
+    });
+  });
 });
 
 describe('ornaments', () => {
