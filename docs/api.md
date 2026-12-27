@@ -119,7 +119,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes, `swell` for notes that get louder or softer, `bend` for slides, and `vibrato` |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes and those passed in a sweep, `swell` for notes that get louder or softer, `bend` for slides, and `vibrato` |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
 | `duration` | Length of the whole in seconds |
 
@@ -135,7 +135,8 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - A note that gets louder or softer while it sounds has a `swell`, a list of points `{ at, velocity }` that starts at its `velocity`; two points at the same time are a sudden change. A hairpin arrives as its last note begins, or at the end of a `-` if that is where it closes, so `!<(!1 - !<)!!>(!- !>)!-` swells and fades. Dynamics on a `-` count too. A plucked string cannot swell, so leave `swell` out for those.
 - `cresc` and `dim` work like a hairpin, for their own voice, until the next dynamic, hairpin or `dim`/`cresc`, or else to the end of the section.
 - `rit` and `accel` change the tempo evenly, for all voices, until the next `atempo`, `Q:` or `accel`/`rit`, or else to the end of the section (any barline other than `|`). They lead to the tempo of that `Q:` if it lies in their direction; otherwise `rit` slows to two thirds and `accel` speeds up to 1.4 times. `atempo` and a new section return to the last tempo given with `Q:`.
-- Other ornaments and techniques, such as `da`, `gua` and `li`, are not played.
+- `gua` and `guadown` sweep over the pentatonic strings, up or down: from one end of a chord to the other, or into a single note from an octave away. The strings on the way ring as long as the note. `li` and `lidown` are a quick run up or down the major scale into the note, from an octave away. A sweep takes no more than half of its note, so it is shorter where there is no time. The notes on the way have `grace` and the `id` of the written note.
+- Other ornaments and techniques, such as `da`, `huazhi` and `arp`, are not played.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

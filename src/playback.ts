@@ -81,6 +81,11 @@ const STROKE = 0.08;
 /** A half roll (半轮) is over after this. */
 const HALF_ROLL = 0.35;
 const SLIDE = 0.2;
+/** Seconds from note to note of a 刮奏 or 历音, and the least there can be. A sweep takes up to half of its note. */
+const SWEEP = 0.05;
+const FASTEST = 0.035;
+/** How much softer the notes on the way are. */
+const PASSING = -12;
 const ROLLS = new Set(['trem', 'lun', 'yao', 'gun']);
 type Swing = Pick<Vibrato, 'rate' | 'low' | 'high'>;
 const VIBRATO: Record<string, Swing> = {
@@ -153,8 +158,18 @@ interface Sound {
   /** How much louder an accent makes it. */
   accent: number;
   ornament: Ornament;
+  sweep?: Sweep;
   /** Reached by a guqin slide from the note before. */
   glides?: boolean;
+}
+
+/** A run that leads into a note, or through a chord. */
+interface Sweep {
+  up: boolean;
+  /** Strings that were passed ring on, as on the guzheng. */
+  rings: boolean;
+  /** The notes on the way, the closest to the written one first. */
+  passing: number[];
 }
 
 /** What happens to a note while it sounds. Pitches are in semitones from the note. */
@@ -194,6 +209,24 @@ function neighbour(midi: number, one: number, scale: number[], direction: 1 | -1
   let steps: number = direction;
   while (!scale.includes((((midi + steps - one) % 12) + 12) % 12)) steps += direction;
   return steps;
+}
+
+function readSweep(note: Note, midi: number[], one: number): Sweep | undefined {
+  const name = note.decorations.map(d => d.name).find(n => /^(gua|li)(down)?$/.test(n));
+  if (!name || !midi.length) return undefined;
+  const up = !name.endsWith('down');
+  const rings = name.startsWith('gua');
+  const between = rings && midi.length > 1;
+  const goal = up ? Math.max(...midi) : Math.min(...midi);
+  // A chord says how far to go; otherwise it is an octave.
+  const far = between ? Math.max(...midi) - Math.min(...midi) : 12;
+  const passing: number[] = [];
+  let at = goal;
+  while (true) {
+    at += neighbour(at, one, rings ? PENTATONIC : MAJOR, up ? -1 : 1);
+    if (Math.abs(at - goal) > far) return { up, rings, passing };
+    if (!midi.includes(at)) passing.push(at);
+  }
 }
 
 function readOrnament(note: Note, midi: number | undefined, one: number, held: HeldString | undefined): Ornament {
@@ -271,6 +304,7 @@ function readVoice(score: Score, id: string): VoiceMusic {
           note: item, sound: {
             midi, before: group(item.graceBefore), after: group(item.graceAfter), velocity: 0, accent: 0,
             ornament: readOrnament(item, midi[0], one, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined),
+            sweep: readSweep(item, midi, one),
             glides: !plucked && jianzi.actions.length > 0 && jianzi.actions.every(a => GLIDES.has(a.name))
           }
         });
@@ -472,11 +506,38 @@ class Player {
       this.graces(note.id, before, begin, each, velocity);
       begin += each * before.length;
     }
+    const begins = new Map<number, number>();
+    const rung: number[] = [];
+    if (fresh.length && sound.sweep) {
+      const { up, rings, passing } = sound.sweep;
+      const time = (end - begin) / 2;
+      const ascending = (a: number, b: number) => (up ? a - b : b - a);
+      const run = rings && midi.length > 1 ? passing : passing.slice(0, Math.max(1, Math.floor(time / FASTEST)));
+      if (rings) {
+        const strings = [...fresh, ...run].sort(ascending);
+        const each = Math.min(SWEEP, time / strings.length);
+        strings.forEach((m, i) => begins.set(m, begin + i * each));
+        rung.push(...run);
+      } else {
+        const each = Math.min(SWEEP, time / run.length);
+        this.graces(note.id, run.sort(ascending), begin, each, audible(velocity + PASSING));
+        begin += each * run.length;
+      }
+    }
     const { trill, ...others } = ornament;
-    const added = fresh.map((m): Sounding => ({
-      note: { id: note.id, voice: this.voice, start: begin, duration: 0, midi: m, velocity },
-      ornament: m === midi[0] ? ornament : others, since: begin, offset: 0, bend: [], vibrato: [], levels: [], accent: sound.accent
-    }));
+    const sounding = (m: number, own: Ornament, accent: number): Sounding => {
+      const since = begins.get(m) ?? begin;
+      return {
+        note: { id: note.id, voice: this.voice, start: since, duration: 0, midi: m, velocity },
+        ornament: own, since, offset: 0, bend: [], vibrato: [], levels: [], accent
+      };
+    };
+    const added = fresh.map(m => sounding(m, m === midi[0] ? ornament : others, sound.accent));
+    for (const m of rung) {
+      const passed = sounding(m, {}, sound.accent + PASSING);
+      passed.note.grace = true;
+      added.push(passed);
+    }
     this.sounding = [...kept, ...added];
     this.hold(end, levels);
     this.tied = note.tie;

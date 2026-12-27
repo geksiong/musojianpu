@@ -289,6 +289,36 @@ describe('ornaments', () => {
     expect(notes[0]!.bend).toEqual([{ at: 0, semitones: -2 }, { at: notes[0]!.duration, semitones: expect.closeTo(-1.23, 2) }]);
     expect(notes.at(-1)!.bend).toBeUndefined();
   });
+  describe('sweeps', () => {
+    const run = (text: string) => play(text).notes.map(n => (n.grace ? -n.midi : n.midi));
+    it.each([
+      ['up through a chord', "!gua![1351']", [60, -62, 64, 67, -69, 72]],
+      ['down through a chord', '!guadown![1,5,1]', [60, -57, 55, -52, -50, 48]],
+      ['up into a single note', "!gua!1' -", [-60, -62, -64, -67, -69, 72]],
+      ['down into a single note', '!guadown!1 -', [-72, -69, -67, -64, -62, 60]],
+      ['up the scale', "!li!1'", [-60, -62, -64, -65, -67, -69, -71, 72]],
+      ['down the scale', '!lidown!1', [-72, -71, -69, -67, -65, -64, -62, 60]],
+      ['only as far as there is time', '!lidown!6//', [-74, -72, -71, 69]]
+    ])('goes %s', (_, text, expected) => expect(run(text)).toEqual(expected));
+    it('follows the key', () => expect(run("K:D\n!li!1'").slice(0, 3)).toEqual([-62, -64, -66]));
+    it('lets the strings ring', () => {
+      const { notes } = play("!gua![1351'] - 2");
+      expect(notes.slice(0, 6).map(n => rounded(n.start))).toEqual([0, 0.05, 0.1, 0.15, 0.2, 0.25]);
+      expect(notes.slice(0, 6).every(n => rounded(n.start + n.duration) === 2)).toBe(true);
+      expect(notes[1]!.velocity).toBeLessThan(notes[0]!.velocity);
+    });
+    it('plays a run note by note, within the written time', () => {
+      const { notes, duration } = play('!li!5 1');
+      notes.slice(1).forEach((n, i) => expect(rounded(notes[i]!.start + notes[i]!.duration)).toBe(rounded(n.start)));
+      expect(rounded(notes[7]!.start)).toBe(0.35);
+      expect(duration).toBe(2);
+    });
+    it('leaves half of a short note', () => {
+      const note = play('!li!5//').notes.at(-1)!;
+      expect(note.duration).toBeGreaterThanOrEqual(0.125 - 1e-9);
+    });
+    it('sweeps once through tied notes', () => expect(run("!gua!1'~ 1'").length).toBe(6));
+  });
   describe('vibrato', () => {
     const swings = (text: string) => play(text).notes.map(n => n.vibrato?.map(v => [rounded(v.at), rounded(v.duration), v.low, v.high]));
     it('begins a little into the note and lasts to its end, with extensions', () => {
