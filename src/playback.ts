@@ -222,6 +222,9 @@ function readVoice(score: Score, id: string): VoiceMusic {
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
   const position = new Map<string, number>();
+  /** Where `cresc` and `dim` are written, and the last note of each section. */
+  const words = new Map<number, 'crescendo' | 'diminuendo'>();
+  const lasts = new Set<number>();
   const reader = new JianziReader();
   const open = openStrings(settings.strings, firstKey);
   let key = firstKey;
@@ -230,9 +233,15 @@ function readVoice(score: Score, id: string): VoiceMusic {
     for (const m of block.measures) {
       const begun = bars.get(m.number);
       bars.set(m.number, begun ? joinBars(begun, m) : m);
+      if (m.startBarline === '|:') lasts.add(written.length - 1);
       for (const item of m.items) {
         if (item.kind === 'change') key = item.key ?? key;
         else position.set(item.id, item.kind === 'note' ? written.length : written.length - 1);
+        if (item.kind !== 'change') {
+          for (const { name } of item.decorations) {
+            if (name === 'cresc' || name === 'dim') words.set(position.get(item.id)!, name === 'cresc' ? 'crescendo' : 'diminuendo');
+          }
+        }
         if (item.kind !== 'note') continue;
         const one = middleOne(key, instrument);
         const pitch = (p: Pitch) => toMidi(p, one);
@@ -249,6 +258,7 @@ function readVoice(score: Score, id: string): VoiceMusic {
           }
         });
       }
+      if (m.endBarline && m.endBarline !== '|') lasts.add(written.length - 1);
     }
   }
 
@@ -259,22 +269,39 @@ function readVoice(score: Score, id: string): VoiceMusic {
     return from === undefined || to === undefined || to <= from ? [] : [{ type, from, to }];
   });
   let level = DYNAMICS.mf!;
-  let swell: { from: number; to: number; begin: number; target: number } | undefined;
+  let swell: { type: 'crescendo' | 'diminuendo'; from: number; to: number; begin: number; target: number } | undefined;
+  /** A word lasts until the next dynamic, hairpin or opposite word, or the end of the section. */
+  const wordFrom = (from: number) => {
+    const type = words.get(from);
+    if (!type || (swell && (swell.type === type || from < swell.to))) return undefined;
+    let to = from;
+    while (to + 1 < written.length && !lasts.has(to)) {
+      const next = given[to + 1];
+      // A dynamic that goes the other way starts afresh.
+      if (next !== undefined && (type === 'crescendo' ? next <= level : next >= level)) break;
+      to++;
+      if (next !== undefined || hairpins.some(h => h.from === to) || (words.get(to) ?? type) !== type) break;
+    }
+    return to > from ? { type, from, to } : undefined;
+  };
+  const loudness = (i: number) => (swell ? swell.begin + (swell.target - swell.begin) * (i - swell.from) / (swell.to - swell.from) : level);
   written.forEach(({ note, sound }, i) => {
     if (swell && i > swell.to) {
       level = swell.target;
       swell = undefined;
     }
     level = given[i] ?? level;
-    const opening = hairpins.find(h => h.from === i);
+    const opening = hairpins.find(h => h.from === i) ?? wordFrom(i);
     if (opening) {
+      // Where one swell meets the next, it goes on from what was reached.
+      level = given[i] ?? loudness(i);
       const louder = opening.type === 'crescendo';
       const target = given[opening.to] ?? given[opening.to + 1];
       // A dynamic that goes the other way belongs to what comes next.
       const reached = target !== undefined && (louder ? target > level : target < level) ? target : level + (louder ? HAIRPIN : -HAIRPIN);
       swell = { ...opening, begin: level, target: reached };
     }
-    const now = swell ? swell.begin + (swell.target - swell.begin) * (i - swell.from) / (swell.to - swell.from) : level;
+    const now = loudness(i);
     const has = (name: string) => note.decorations.some(d => d.name === name);
     sound.velocity = Math.round(Math.min(127, Math.max(10, now + (has('sfz') ? 30 : has('accent') ? 16 : 0))));
   });

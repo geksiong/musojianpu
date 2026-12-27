@@ -174,6 +174,26 @@ describe('loudness', () => {
     expect(b).toBeGreaterThan(a!);
     expect(c).toBe(a);
   });
+  it('keeps the peak where two hairpins meet', () => {
+    expect(loud('!<(!1 2 !<)!!>(!3 2 !>)!1')).toEqual([76, 85, 94, 85, 76]);
+  });
+  it.each([
+    ['to the next dynamic', '!p!1 !cresc!2 3 !f!4 5', [48, 48, 70, 92, 92]],
+    ['to a dynamic that goes the other way', '!cresc!1 2 3 !p!4 5', [76, 85, 94, 48, 48]],
+    ['to the end of the section, over barlines', '!dim!1 2 | 3 || 4', [76, 67, 58, 58]],
+    ['to the start of a repeat', '!dim!1 2 |: 3 :|', [76, 58, 58, 58]],
+    ['to a dynamic that begins the next section', '!dim!1 2 || !pp!3', [76, 34, 34]],
+    ['afresh in a repeat', '!dim!1 2 :|', [76, 58, 76, 58]],
+    ['into the opposite', '!cresc!1 2 !dim!3 2 1 |]', [76, 85, 94, 85, 76]],
+    ['into a hairpin', '!cresc!1 2 !>(!3 2 !>)!1', [76, 85, 94, 85, 76]],
+    ['once, though written twice', '!cresc!1 !cresc!2 3', [76, 85, 94]],
+    ['once, together with its hairpin', '!cresc,<(!1 !cresc!2 !<)!3', [76, 85, 94]],
+    ['from a -', '1 !dim!- 2 3', [76, 67, 58]],
+    ['nowhere on the last note', '1 !dim!2 |]', [76, 76]]
+  ])('takes cresc and dim %s', (_, text, expected) => expect(loud(text)).toEqual(expected));
+  it('takes cresc and dim for one voice only', () => {
+    expect(play('[V:1] !cresc!1 1\n[V:2] 3 3').notes.filter(n => n.midi === 64).map(n => n.velocity)).toEqual([76, 76]);
+  });
 });
 
 describe('ornaments', () => {
