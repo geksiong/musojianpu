@@ -119,7 +119,7 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes and those passed in a sweep, `swell` for notes that get louder or softer, `bend` for slides, and `vibrato` |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes and those passed in a sweep, `swell` for notes that get louder or softer, `bend` for slides, `vibrato`, and `flutter` |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
 | `duration` | Length of the whole in seconds |
 
@@ -138,7 +138,10 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - `gua` and `guadown` sweep over the pentatonic strings, up or down: from one end of a chord to the other, or into a single note from an octave away. The strings on the way ring as long as the note. `li` and `lidown` are a quick run up or down the major scale into the note, from an octave away. A sweep takes no more than half of its note, so it is shorter where there is no time. The notes on the way have `grace` and the `id` of the written note.
 - `huazhi` is a sweep down over four strings into the note, and `arp` spreads a chord from the lowest note to the highest.
 - `da` and `bo` touch the next note of the major scale below or above and come back, `die` starts from the one above, and `zeng` ends with a soft higher note. These quick notes have `grace`.
-- Other ornaments and techniques, such as `huashe`, `dtu` and `sao`, are not played.
+- `sao` strums a chord from the lowest note up and `fu` from the highest down, much faster than `arp`. `tuixian` and `laxian` bend up to the next pentatonic note and back.
+- `dtu` and `ttu` divide a note into two or three. `huashe` sets `flutter`, the number of times a second that the tongue interrupts the sound. `duo` is louder and falls quickly onto the note from the pentatonic one above. `撞` goes up to the next note of the scale and straight back.
+- Ornaments on a `-` start there. The note goes on if it only slides or swings, and begins again for a trill, tremolo, tonguing, quick notes or a sweep.
+- Markings that only change the colour of the sound, such as `harm`, `jiao` and `sha`, are not played, nor are `an`, `dian` and `feizhi`.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts

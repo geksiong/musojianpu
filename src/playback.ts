@@ -21,6 +21,8 @@ export interface PlaybackNote {
   bend?: BendPoint[];
   /** Comes on top of `bend`. More than one only where a guqin note changes on the way. */
   vibrato?: Vibrato[];
+  /** For 花舌: how many times a second the tongue interrupts the sound. */
+  flutter?: number;
 }
 
 /** Two points at the same time are a sudden change. */
@@ -90,6 +92,14 @@ const PASSING = -12;
 const FLOWER = 4;
 /** Seconds from note to note of a spread chord. */
 const SPREAD = 0.07;
+/** The same for 扫 and 拂, which sound almost like one stroke. */
+const STRUM = 0.018;
+const FLUTTER = 22;
+/** Seconds that a 剁音 takes to fall to its note, and how much louder it is. */
+const CHOP = 0.06;
+const CHOP_ACCENT = 12;
+/** Seconds for a 撞 to go up, and again to come back. */
+const BUMP = 0.07;
 const ROLLS = new Set(['trem', 'lun', 'yao', 'gun']);
 type Swing = Pick<Vibrato, 'rate' | 'low' | 'high'>;
 const VIBRATO: Record<string, Swing> = {
@@ -140,7 +150,9 @@ export function playback(score: Score, options: PlaybackOptions = {}): Playback 
         const end = from + at(toNumber(time));
         events.push({ id: item.id, voice: voice.id, start, duration: end - start });
         const levels = voice.levels.get(item.id)!.map(({ at: beats, velocity }) => ({ at: from + at(toNumber(begun) + beats), velocity }));
-        if (item.kind === 'extension') player.hold(end, levels);
+        const added = voice.added.get(item.id);
+        if (added) player.change(added.note, added.sound, start, end, levels);
+        else if (item.kind === 'extension') player.hold(end, levels);
         else player.play(item, voice.sounds.get(item.id)!, start, end, levels);
       }
       from += at(toNumber(length));
@@ -165,8 +177,8 @@ interface Sound {
   accent: number;
   ornament: Ornament;
   sweep?: Sweep;
-  /** A chord played from the lowest note to the highest. */
-  spread: boolean;
+  /** A chord whose notes begin one after the other, this many seconds apart. */
+  spread?: { up: boolean; each: number };
   /** Reached by a guqin slide from the note before. */
   glides?: boolean;
 }
@@ -186,8 +198,12 @@ interface Sweep {
 interface Ornament {
   /** Slides in from here. */
   from?: number;
+  /** How long that takes, if it is quicker than usual. */
+  slide?: number;
   /** Goes there and comes back. */
   turn?: number;
+  /** The same, but at once and quickly. */
+  bump?: number;
   /** Goes on to these, one after the other. */
   through?: number[];
   /** Slides away to here at the end. */
@@ -195,6 +211,9 @@ interface Ornament {
   /** Alternates with this, for the highest note of a chord. */
   trill?: number;
   roll?: 'full' | 'half';
+  /** Tongued this many times. */
+  strokes?: number;
+  flutter?: boolean;
   vibrato?: Swing;
 }
 
@@ -203,6 +222,8 @@ interface VoiceMusic {
   bars: Map<number, Measure>;
   /** By note id. Keys and dynamics hold as written, however often a passage is repeated. */
   sounds: Map<string, Sound>;
+  /** What the markings on a `-` do to the note it belongs to, by the id of the `-`. */
+  added: Map<string, { note: Note; sound: Sound }>;
   /** How loud the voice is from the beginning to the end of each note, rest and `-`, by id. `at` is in beats from its start. */
   levels: Map<string, SwellPoint[]>;
 }
@@ -256,6 +277,13 @@ function readTouches(note: Note, midi: number | undefined, one: number): { befor
   return { before, after };
 }
 
+function readSpread(note: Note): Sound['spread'] {
+  const has = (name: string) => note.decorations.some(d => d.name === name);
+  if (has('sao')) return { up: true, each: STRUM };
+  if (has('fu')) return { up: false, each: STRUM };
+  return has('arp') ? { up: true, each: SPREAD } : undefined;
+}
+
 function readOrnament(note: Note, midi: number | undefined, one: number, held: HeldString | undefined): Ornament {
   const ornament: Ornament = {};
   if (midi === undefined) return ornament;
@@ -265,7 +293,11 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
     ornament.vibrato = VIBRATO[name] ?? ornament.vibrato;
     if (name === 'su') ornament.from = below;
     else if (name === 'sd') ornament.from = above;
-    else if (name === 'sr') ornament.turn = above;
+    else if (name === 'sr' || name === 'tuixian' || name === 'laxian') ornament.turn = above;
+    else if (name === 'duo') Object.assign(ornament, { from: above, slide: CHOP });
+    else if (name === 'huashe') ornament.flutter = true;
+    else if (name === 'dtu') ornament.strokes = 2;
+    else if (name === 'ttu') ornament.strokes = 3;
     else if (name === 'tr') ornament.trill = neighbour(midi, one, MAJOR, 1);
     else if (name === 'banlun') ornament.roll ??= 'half';
     else if (ROLLS.has(name)) ornament.roll = 'full';
@@ -275,6 +307,7 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
     if (name === 'chuo') ornament.from = below;
     else if (name === 'zhu') ornament.from = above;
     else if (name === 'jinfu') ornament.turn = above;
+    else if (name === 'zhuang') ornament.bump = neighbour(midi, one, MAJOR, 1);
     else if (name === 'tuifu') ornament.turn = below;
     else if (hui && held?.hui && !held.harmonic) (ornament.through ??= []).push(stoppedInterval(hui) - stoppedInterval(held.hui));
   }
@@ -296,6 +329,7 @@ function readVoice(score: Score, id: string): VoiceMusic {
   const instrument = settings.instrument ?? (hasJianzi ? 'guqin' : undefined);
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
+  const added: VoiceMusic['added'] = new Map();
   const moments: Moment[] = [];
   let beats = 0;
   const reader = new JianziReader();
@@ -319,21 +353,32 @@ function readVoice(score: Score, id: string): VoiceMusic {
             word: names.includes('cresc') ? 'crescendo' : names.includes('dim') ? 'diminuendo' : undefined
           });
         }
-        if (item.kind !== 'note') continue;
+        if (item.kind === 'change') continue;
         const one = middleOne(key, instrument);
+        const read = (note: Note, midi: number[], held?: HeldString) => {
+          const touches = readTouches(note, midi[0], one);
+          return {
+            midi, before: touches.before, after: touches.after, afterAccent: touches.after.length ? PASSING : 0,
+            spread: readSpread(note), sweep: readSweep(note, midi, one), ornament: readOrnament(note, midi[0], one, held), velocity: 0, accent: 0
+          };
+        };
+        if (item.kind === 'extension') {
+          const held = written.at(-1);
+          if (!held?.sound.midi.length || !item.decorations.length) continue;
+          const note: Note = { ...held.note, decorations: item.decorations, jianzi: undefined, shakuhachi: undefined, graceBefore: undefined, graceAfter: undefined };
+          added.set(item.id, { note, sound: read(note, held.sound.midi) });
+          continue;
+        }
         const pitch = (p: Pitch) => toMidi(p, one);
         const group = (g?: GraceGroup) => (g?.notes ?? []).map(pitch);
         const midi = [...new Set(item.pitches.map(pitch))];
         const { jianzi } = item;
         const plucked = !jianzi || Boolean(jianzi.stroke || jianzi.strings.length || jianzi.sound);
         if (jianzi) reader.read(jianzi, open);
-        const touches = readTouches(item, midi[0], one);
+        const sound = read(item, midi, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined);
         written.push({
           note: item, sound: {
-            midi, before: [...group(item.graceBefore), ...touches.before], after: [...group(item.graceAfter), ...touches.after],
-            afterAccent: touches.after.length ? PASSING : 0, spread: item.decorations.some(d => d.name === 'arp'), velocity: 0, accent: 0,
-            ornament: readOrnament(item, midi[0], one, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined),
-            sweep: readSweep(item, midi, one),
+            ...sound, before: [...group(item.graceBefore), ...sound.before], after: [...group(item.graceAfter), ...sound.after],
             glides: !plucked && jianzi.actions.length > 0 && jianzi.actions.every(a => GLIDES.has(a.name))
           }
         });
@@ -348,10 +393,11 @@ function readVoice(score: Score, id: string): VoiceMusic {
     if (own?.note.id !== id) continue;
     const { sound } = own;
     const has = (name: string) => own.note.decorations.some(d => d.name === name);
-    sound.accent = has('sfz') ? 30 : has('accent') ? 16 : 0;
+    sound.accent = has('sfz') ? 30 : has('accent') ? 16 : has('duo') ? CHOP_ACCENT : 0;
     sound.velocity = audible(levels.get(id)![0]!.velocity + sound.accent);
   }
-  return { id, bars, levels, sounds: new Map(written.map(({ note, sound }) => [note.id, sound])) };
+  for (const [own, { sound }] of added) sound.velocity = audible(levels.get(own)![0]!.velocity);
+  return { id, bars, levels, added, sounds: new Map(written.map(({ note, sound }) => [note.id, sound])) };
 }
 
 const audible = (velocity: number) => Math.round(Math.min(127, Math.max(10, velocity)));
@@ -508,6 +554,31 @@ class Player {
     for (const s of this.sounding) s.levels.push(...levels);
   }
 
+  /** Follows the markings on a `-`: the note goes on in another way, or begins again if it cannot do that in one breath. */
+  change(note: Note, sound: Sound, start: number, end: number, levels: SwellPoint[]) {
+    const { ornament, before, sweep } = sound;
+    const { sounding, after, tied, short } = this;
+    if (!sounding.length) return this.hold(end, levels);
+    const again = before.length || sweep || ornament.trill !== undefined || ornament.roll || ornament.strokes || ornament.flutter;
+    if (again) {
+      this.after = undefined;
+      this.tied = false;
+      this.short = false;
+      this.play(note, sound, start, end, levels);
+      this.tied = tied;
+      this.short = short;
+    } else {
+      for (const s of sounding) {
+        bendUntil(s, start);
+        Object.assign(s, { since: start, ornament: { ...s.ornament, ...ornament } });
+      }
+      this.hold(end, levels);
+      if (sound.after.length) this.after = { note, sound };
+    }
+    // Grace notes at the end of the written note come after all of it.
+    this.after = after ?? this.after;
+  }
+
   play(note: Note, sound: Sound, start: number, end: number, levels: SwellPoint[]) {
     const { velocity, midi, before, ornament } = sound;
     const [only] = this.sounding;
@@ -518,7 +589,7 @@ class Player {
       const slides = target !== only.offset;
       if (slides) only.bend.push({ at: start - only.note.start, semitones: only.offset }, { at: start + time - only.note.start, semitones: target });
       // The slide has been made, so what is left are movements around the new place.
-      Object.assign(only, { offset: target, since: slides ? start + time : start, ornament: { turn: ornament.turn, vibrato: ornament.vibrato } });
+      Object.assign(only, { offset: target, since: slides ? start + time : start, ornament: { turn: ornament.turn, bump: ornament.bump, vibrato: ornament.vibrato } });
       this.hold(end, levels);
       this.tied = note.tie;
       return;
@@ -554,14 +625,15 @@ class Player {
         begin += each * run.length;
       }
     } else if (sound.spread) {
-      const each = Math.min(SPREAD, (end - begin) / 2 / fresh.length);
-      [...fresh].sort((a, b) => a - b).forEach((m, i) => begins.set(m, begin + i * each));
+      const { up } = sound.spread;
+      const each = Math.min(sound.spread.each, (end - begin) / 2 / fresh.length);
+      [...fresh].sort((a, b) => (up ? a - b : b - a)).forEach((m, i) => begins.set(m, begin + i * each));
     }
     const { trill, ...others } = ornament;
     const sounding = (m: number, own: Ornament, accent: number): Sounding => {
       const since = begins.get(m) ?? begin;
       return {
-        note: { id: note.id, voice: this.voice, start: since, duration: 0, midi: m, velocity },
+        note: { id: note.id, voice: this.voice, start: since, duration: 0, midi: m, velocity, ...(own.flutter && { flutter: FLUTTER }) },
         ornament: own, since, offset: 0, bend: [], vibrato: [], levels: [], accent
       };
     };
@@ -604,14 +676,23 @@ class Player {
 
 /** Works out how the pitch moves in the current part of a note, now that its end is known. */
 function bendUntil(sounding: Sounding, end: number) {
-  const { note, since, bend, ornament: { from, turn, through = [], to } } = sounding;
+  const { note, since, bend, ornament: { from, slide = SLIDE, bump, turn, through = [], to } } = sounding;
   const length = end - since;
   const start = since - note.start;
   const move = (at: number, time: number, target: number) => {
     bend.push({ at: start + at, semitones: sounding.offset }, { at: start + at + time, semitones: target });
     sounding.offset = target;
   };
-  if (from !== undefined) bend.push({ at: start, semitones: sounding.offset + from }, { at: start + Math.min(SLIDE, length * 0.4), semitones: sounding.offset });
+  if (from !== undefined) bend.push({ at: start, semitones: sounding.offset + from }, { at: start + Math.min(slide, length * 0.4), semitones: sounding.offset });
+  // A held note is steady at first.
+  let steady = from !== undefined ? Math.min(slide, length * 0.4) : Math.min(0.15, length * 0.2);
+  if (bump !== undefined) {
+    const home = sounding.offset;
+    const time = Math.min(BUMP, length * 0.1);
+    move(steady, time, home + bump);
+    move(steady + time, time, home);
+    steady += 2 * time;
+  }
   if (turn !== undefined) {
     const home = sounding.offset;
     const time = Math.min(SLIDE, length * 0.2);
@@ -623,17 +704,13 @@ function bendUntil(sounding: Sounding, end: number) {
     const time = Math.min(0.4, length * 0.4);
     move(length - time, time, sounding.offset + to);
   }
-  const { trill, roll, vibrato } = sounding.ornament;
-  if (vibrato) {
-    // A held note is steady at first.
-    const wait = from !== undefined ? Math.min(SLIDE, length * 0.4) : Math.min(0.15, length * 0.2);
-    if (length - wait > 0.15) sounding.vibrato.push({ at: start + wait, duration: length - wait, ...vibrato });
-  }
-  sounding.ornament = { trill, roll };
+  const { trill, roll, strokes, vibrato } = sounding.ornament;
+  if (vibrato && length - steady > 0.15) sounding.vibrato.push({ at: start + steady, duration: length - steady, ...vibrato });
+  sounding.ornament = { trill, roll, strokes };
 }
 
-/** The strokes of a tremolo and the notes of a trill, or else just the note. */
-function split({ note, ornament: { trill, roll }, bend, vibrato, levels, accent }: Sounding): PlaybackNote[] {
+/** The strokes of a tremolo or of the tongue, and the notes of a trill, or else just the note. */
+function split({ note, ornament: { trill, roll, strokes }, bend, vibrato, levels, accent }: Sounding): PlaybackNote[] {
   const { start, duration } = note;
   const swell = (from: number, to: number) => cut(levels, start + from, start + to).map(p => ({ ...p, velocity: p.velocity + accent }));
   const whole = swell(0, duration);
@@ -641,7 +718,7 @@ function split({ note, ornament: { trill, roll }, bend, vibrato, levels, accent 
   const rolling = roll === 'half' ? Math.min(HALF_ROLL, duration / 2) : duration;
   const each = roll ? STROKE : TRILL;
   // A trill ends on its own note, so it has an odd number.
-  const count = roll ? Math.round(rolling / each) : trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1;
+  const count = roll ? Math.round(rolling / each) : strokes ?? (trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1);
   if (count < 2) return [{ ...note, ...swellOf(whole, start), ...(bend.length && { bend }), ...(vibrato.length && { vibrato }) }];
   const step = rolling / count;
   return Array.from({ length: count }, (_, i): PlaybackNote => {
@@ -650,10 +727,13 @@ function split({ note, ornament: { trill, roll }, bend, vibrato, levels, accent 
     // Every stroke is as loud as the swell is by then.
     const part = swell(at, until);
     const [from, to] = [bendAt(bend, at), bendAt(bend, until)];
+    // Double tonguing goes strong and weak, triple tonguing strong, strong and weak.
+    const weight = (strokes && !roll ? i === count - 1 : i % 2) ? 0.85 : 1;
+    const long = roll ? roll === 'half' && i === count - 1 : strokes !== undefined;
     return {
-      ...note, start: note.start + at, duration: until - at, midi: note.midi + (trill !== undefined && i % 2 ? trill : 0),
-      velocity: Math.max(1, Math.round(audible(part[0]!.velocity) * (i % 2 ? 0.85 : 1))),
-      ...(roll === 'half' && i === count - 1 && swellOf(part.map(p => ({ ...p, velocity: p.velocity * (i % 2 ? 0.85 : 1) })), start + at)),
+      ...note, start: note.start + at, duration: until - at, midi: note.midi + (trill !== undefined && !strokes && i % 2 ? trill : 0),
+      velocity: Math.max(1, Math.round(audible(part[0]!.velocity) * weight)),
+      ...(long && swellOf(part.map(p => ({ ...p, velocity: p.velocity * weight })), start + at)),
       // Single strokes are too short to swing, but a half roll rings on.
       ...(vibrato.length && roll === 'half' && i === count - 1 && {
         vibrato: vibrato.map(v => ({ ...v, at: Math.max(0, v.at - at), duration: Math.min(v.duration, v.at + v.duration - at) }))

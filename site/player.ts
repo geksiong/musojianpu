@@ -119,6 +119,15 @@ export class Player {
       if (!i) swell.gain.setValueAtTime(gain, at);
       swell.gain.linearRampToValueAtTime(gain, at + point.at / this.rate);
     });
+    if (note.flutter) {
+      const tongue = new OscillatorNode(context, { frequency: note.flutter });
+      const flutter = new GainNode(context, { gain: 0.65 });
+      tongue.connect(new GainNode(context, { gain: 0.35 })).connect(flutter.gain);
+      swell.disconnect();
+      swell.connect(flutter).connect(this.bus!);
+      tongue.start(at);
+      tongue.stop(at + duration + 0.3);
+    }
     const bowed = timbre === 'bowed';
     const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 4);
     const peak = loudness * (bowed ? 0.2 : 0.34);

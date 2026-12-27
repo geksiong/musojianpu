@@ -350,6 +350,59 @@ describe('ornaments', () => {
       expect(chord.slice(4).map(n => rounded(n.start))).toEqual([0.2, 0.2]);
     });
   });
+  it('strums a chord up and down', () => {
+    const starts = (text: string) => play(text).notes.map(n => [n.midi, rounded(n.start)]);
+    expect(starts('!sao![135]')).toEqual([[60, 0], [64, 0.018], [67, 0.036]]);
+    expect(starts('!fu![135]')).toEqual([[67, 0], [64, 0.018], [60, 0.036]]);
+  });
+  it('tongues a note twice and three times', () => {
+    const tongued = (text: string) => play(text).notes.map(n => [rounded(n.start), n.midi, n.velocity]);
+    expect(tongued('!dtu!1')).toEqual([[0, 60, 76], [0.5, 60, 65]]);
+    expect(tongued('!ttu!1 -')).toEqual([[0, 60, 76], [0.667, 60, 76], [1.333, 60, 65]]);
+  });
+  it('flutters', () => {
+    const [a, b] = play('!huashe!1 - 2').notes;
+    expect([a!.flutter, b!.flutter]).toEqual([22, undefined]);
+  });
+  it('falls onto a 剁音, louder', () => {
+    const [note, next] = play('!duo!1 1').notes;
+    expect(note!.bend).toEqual([{ at: 0, semitones: 2 }, { at: 0.06, semitones: 0 }]);
+    expect(note!.velocity).toBe(next!.velocity + 12);
+  });
+  it('pushes and pulls a string', () => {
+    expect(bends('!tuixian!1')).toEqual(bends('!sr!1'));
+    expect(bends('!laxian!1')).toEqual(bends('!sr!1'));
+  });
+  describe('on a -', () => {
+    it('bends or swings the note as it goes on', () => {
+      const { notes } = play('1 !sr!- 2');
+      expect(notes.length).toBe(2);
+      expect(notes[0]!.bend![0]!.at).toBeCloseTo(1.4);
+      const vibrato = play('1 !vib!- -').notes[0]!.vibrato!;
+      expect(vibrato.map(v => [rounded(v.at), rounded(v.duration)])).toEqual([[1.15, 1.85]]);
+      expect(times('1 !vib!-')).toEqual([[0, 2]]);
+    });
+    it('begins again for a trill or tremolo', () => {
+      const { notes } = play('1 !trem!- - 2');
+      expect([notes[0]!.duration, rounded(notes[1]!.start)]).toEqual([1, 1]);
+      const strokes = notes.filter(n => n.midi === 60);
+      expect(strokes.length).toBeGreaterThan(20);
+      expect(strokes.every(n => n.id === 'n1')).toBe(true);
+      expect(play('1 !tr!- 0').notes.some(n => n.midi === 62 && n.start < 1)).toBe(false);
+    });
+    it('keeps a tremolo going', () => {
+      expect(play('!trem!1 !vib!-').notes.length).toBe(play('!trem!1 -').notes.length);
+    });
+    it('keeps ties and closing grace notes', () => {
+      const tied = play('1~ | 1 !da!- | 2').notes.map(n => [n.midi, rounded(n.start)]);
+      expect(tied).toEqual([[60, 0], [60, 2], [59, 2.07], [60, 2.14], [62, 3]]);
+      expect(times('1~ !da!- | 1 2')).toEqual([[0, 1], [1, 0.07], [1.07, 0.07], [1.14, 1.86], [3, 1]]);
+      const graced = play('1{2} !vib!- 3').notes;
+      expect(graced.filter(n => n.grace).map(n => rounded(n.start + n.duration))).toEqual([2]);
+      expect(play('1 !zeng!-').notes.map(n => rounded(n.start))).toEqual([0, 1.93]);
+    });
+    it('does nothing to a rest', () => expect(play('0 !vib!- !tr!-').notes).toEqual([]));
+  });
   describe('vibrato', () => {
     const swings = (text: string) => play(text).notes.map(n => n.vibrato?.map(v => [rounded(v.at), rounded(v.duration), v.low, v.high]));
     it('begins a little into the note and lasts to its end, with extensions', () => {
@@ -379,6 +432,13 @@ describe('ornaments', () => {
     });
   });
   describe('on the guqin', () => {
+    it('goes up and back in a 撞', () => {
+      const [note] = play('I:instrument guqin\nK:F\nx -\nq: 大七勾一,撞').notes;
+      const steps = note!.bend!.map(b => rounded(b.semitones));
+      expect(Math.max(...steps)).toBeGreaterThan(0);
+      expect([steps[0], steps.at(-1)]).toEqual([0, 0]);
+      expect(note!.bend!.at(-1)!.at).toBeLessThan(0.4);
+    });
     const guqin = (q: string) => `I:instrument guqin\nK:F\n${q.replace(/\S+/g, 'x')}\nq: ${q}`;
     it('slides into a note and on to another 徽', () => {
       expect(bends(guqin('名九勾六,绰'))).toEqual([[[0, -2], [0.2, 0]]]);
