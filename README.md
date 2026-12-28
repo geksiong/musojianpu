@@ -2,7 +2,7 @@
 
 A text format for jianpu (简谱, numbered notation), with a parser, an SVG renderer and playback in TypeScript. It has no runtime dependencies.
 
-**[Try it in the editor](https://geksiong.github.io/musojianpu/)**: write on the left, see and hear the score on the right.
+**[Try it in the editor](https://geksiong.github.io/musojianpu/)**: write on the left, see and hear the score on the right. **Practice** loops bars, counts in, clicks the beat and silences voices, so that you can play along.
 
 ![A duet for erhu and yangqin, drawn from examples/duet.jianpu](examples/duet.svg)
 

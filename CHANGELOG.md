@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+### New
+
+- **Practice tools in the editor.** Loop a few bars, count in, hear a metronome, and silence voices to play along.
+
 ## 0.8.0 (2026-12-28)
 
 ### New

@@ -31,6 +31,7 @@
     <div class="bar">
       <button id="play" class="primary" title="Ctrl+Enter">Play</button>
       <label class="speed">Speed <input id="speed" type="range" min="40" max="160" step="5" value="100"><output id="percent" for="speed">100%</output></label>
+      <button id="practise" aria-expanded="false" aria-controls="practice">Practice</button>
       <label id="views" hidden>View <select id="view"></select></label>
       <span class="actions">
         <button id="share">Copy link</button>
@@ -38,6 +39,16 @@
         <button id="midi">Save MIDI</button>
         <button id="print">Print</button>
       </span>
+      <div id="practice" role="group" aria-label="Practice" hidden>
+        <span class="loop" title="Shift-click a note to loop up to it">
+          <label><input id="loop" type="checkbox">Loop bars</label>
+          <input id="first" type="number" inputmode="numeric" aria-label="First bar of the loop"> to
+          <input id="last" type="number" inputmode="numeric" aria-label="Last bar of the loop">
+        </span>
+        <label title="Counts a bar before playing starts"><input id="count" type="checkbox">Count-in</label>
+        <label><input id="metronome" type="checkbox">Metronome</label>
+        <span id="voices" role="group" aria-label="Voices to hear" hidden></span>
+      </div>
     </div>
     <div id="desk"><div id="paper"></div></div>
   </section>

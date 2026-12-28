@@ -1,6 +1,7 @@
 import { JianziFont, midiFile, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
 import fontUrl from '../fonts/JianZiPu.ttf?url';
 import { Player } from './player.js';
+import { beatsOf, countIn, loopRange } from './practice.js';
 import { forget, fromLink, load, save, sources, toLink, type Source } from './scores.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,6 +13,12 @@ const picker = $<HTMLSelectElement>('source');
 const view = $<HTMLSelectElement>('view');
 const playButton = $<HTMLButtonElement>('play');
 const speed = $<HTMLInputElement>('speed');
+const practice = $('practice');
+const loop = $<HTMLInputElement>('loop');
+const first = $<HTMLInputElement>('first');
+const last = $<HTMLInputElement>('last');
+const count = $<HTMLInputElement>('count');
+const metronome = $<HTMLInputElement>('metronome');
 
 let source: Source;
 let score: Score;
@@ -62,6 +69,7 @@ function update() {
   }
   $('views').hidden = possible.length < 2;
   void needFont();
+  fitPractice();
   draw();
   problems();
 }
@@ -72,6 +80,7 @@ function draw() {
   // The renderer escapes everything it takes from the text.
   paper.innerHTML = render(score, { ...options(), width: Math.round(Math.min(900, Math.max(340, room))), margin: room < 500 ? 16 : 32 });
   mark();
+  markLoop();
 }
 
 const events = (id: string) => paper.querySelectorAll<SVGGElement>(`.mj-event[data-id="${CSS.escape(id)}"]`);
@@ -134,13 +143,18 @@ function reveal(start: number) {
 
 // ---- Playing ----
 
-const startOf = (id: string | undefined) => (id && music?.events.find(e => e.id === id)?.start) || 0;
 
 function play() {
   music ??= playback(score);
   if (!music.notes.length) return;
   player.speed = Number(speed.value) / 100;
-  player.start(score, music, startOf(from));
+  const looped = practising() && loop.checked ? loopRange(music.bars, music.duration, Number(first.value), Number(last.value)) : undefined;
+  const { from: begin, to: end } = looped ?? { from: 0, to: Infinity };
+  const start = music.events.find(e => e.id === from && e.start >= begin - 1e-6 && e.start < end - 1e-6)?.start ?? begin;
+  player.start(score, music, {
+    from: start, ...(looped && { loop: looped }),
+    lead: practising() && count.checked ? countIn(music.bars, start) : [], beats: beatsOf(music.bars)
+  });
   showPlaying(true);
   follow();
 }
@@ -200,6 +214,63 @@ function light(ids: string[]) {
   if (box.top < top || box.bottom > bottom) target.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
 }
 
+// ---- Practising ----
+
+/** What is set there only counts while it can be seen. */
+const practising = () => !practice.hidden;
+const measures = () => score.blocks.flatMap(b => (b.kind === 'music' ? b.measures : []));
+const barOf = (id: string | undefined) => measures().find(m => m.items.some(i => i.kind !== 'change' && i.id === id))?.number;
+
+/** Fits the loop and the list of voices to the score. */
+function fitPractice() {
+  const numbers = measures().map(m => m.number);
+  const [low, high] = numbers.length ? [Math.min(...numbers), Math.max(...numbers)] : [1, 1];
+  for (const input of [first, last]) Object.assign(input, { min: low, max: high });
+  setLoop(first.value ? Number(first.value) : low, last.value ? Number(last.value) : low + 3);
+  const box = $('voices');
+  const old = new Map([...box.querySelectorAll('input')].map(i => [i.value, i.checked]));
+  box.replaceChildren('Hear', ...score.voices.map(({ id, name }) => {
+    const label = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'checkbox', value: id, checked: old.get(id) ?? true });
+    label.append(input, name ?? id);
+    return label;
+  }));
+  box.hidden = score.voices.length < 2;
+  mute();
+}
+
+function setLoop(from: number, to: number) {
+  const fit = (n: number) => Math.min(Number(first.max), Math.max(Number(first.min), Math.round(n) || 0));
+  first.value = String(fit(from));
+  last.value = String(Math.max(fit(from), fit(to)));
+}
+
+function markLoop() {
+  paper.querySelectorAll('.looped').forEach(e => e.classList.remove('looped'));
+  if (!practising() || !loop.checked) return;
+  for (const { number, items } of measures()) {
+    if (number < Number(first.value) || number > Number(last.value)) continue;
+    for (const item of items) if (item.kind !== 'change') events(item.id).forEach(e => e.classList.add('looped'));
+  }
+}
+
+function mute() {
+  const boxes = [...$('voices').querySelectorAll('input')];
+  player.muted = new Set(practising() && boxes.length > 1 ? boxes.filter(b => !b.checked).map(b => b.value) : []);
+}
+
+function loopChanged() {
+  markLoop();
+  if (player.playing) play();
+}
+
+function showPractice(on: boolean) {
+  practice.hidden = !on;
+  $('practise').setAttribute('aria-expanded', String(on));
+  player.metronome = on && metronome.checked;
+  mute();
+}
+
 // ---- Choosing a score ----
 
 const edited = (s: Source) => load(`text:${s.id}`) !== undefined;
@@ -213,6 +284,9 @@ function list() {
 function open(next: Source) {
   source = next;
   from = undefined;
+  loop.checked = false;
+  first.value = last.value = '';
+  $('voices').replaceChildren();
   save('last', source.id);
   text.value = load(`text:${source.id}`) ?? source.original;
   text.scrollTo(0, 0);
@@ -251,8 +325,44 @@ speed.addEventListener('input', () => {
   $('percent').textContent = `${speed.value}%`;
   player.speed = Number(speed.value) / 100;
 });
+$('practise').addEventListener('click', () => {
+  showPractice(!practising());
+  save('practice', practising() ? 'on' : 'off');
+  if (loop.checked) loopChanged();
+});
+loop.addEventListener('change', () => {
+  const bar = barOf(from);
+  if (loop.checked && bar !== undefined && (bar < Number(first.value) || bar > Number(last.value))) setLoop(bar, bar + 3);
+  loopChanged();
+});
+for (const input of [first, last]) input.addEventListener('change', () => {
+  // The bar that was just typed stays, and the other one makes way.
+  if (input === last) setLoop(Math.min(Number(first.value), Number(last.value)), Number(last.value));
+  else setLoop(Number(first.value), Number(last.value));
+  loop.checked = true;
+  loopChanged();
+});
+count.addEventListener('change', () => save('count', count.checked ? 'on' : 'off'));
+metronome.addEventListener('change', () => {
+  player.metronome = metronome.checked;
+  save('metronome', metronome.checked ? 'on' : 'off');
+});
+$('voices').addEventListener('change', mute);
+count.checked = load('count') === 'on';
+metronome.checked = load('metronome') === 'on';
+showPractice(load('practice') === 'on');
+
+// Shift would select the text between two clicks.
+desk.addEventListener('mousedown', e => { if (e.shiftKey) e.preventDefault(); });
 desk.addEventListener('click', e => {
   const event = (e.target as Element).closest<SVGGElement>('.mj-event');
+  if (e.shiftKey && practising() && event) {
+    const [a, b] = [barOf(from) ?? Number(first.value), barOf(event.dataset.id)!];
+    setLoop(Math.min(a, b), Math.max(a, b));
+    loop.checked = true;
+    loopChanged();
+    return;
+  }
   from = event?.dataset.id;
   mark();
   if (!event) return;

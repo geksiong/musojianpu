@@ -1,5 +1,6 @@
 /** Plays a score with sounds made on the spot, without samples. */
 import type { Playback, PlaybackNote, Score, Vibrato } from '../src/index.js';
+import type { Beat } from './practice.js';
 
 /** `ringing` is the guqin, whose strings sound long enough to slide along. */
 type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
@@ -19,6 +20,16 @@ export function timbreOf(score: Score, voice: string): Timbre {
   return jianzi ? 'ringing' : 'plucked';
 }
 
+/** What to play. All times are in seconds of the score. */
+export interface Part {
+  from: number;
+  /** Played over and over. `from` lies within it. */
+  loop?: { from: number; to: number };
+  /** Beats to count before the start. */
+  lead: Beat[];
+  beats: Beat[];
+}
+
 export class Player {
   private context?: AudioContext;
   private bus?: GainNode;
@@ -27,40 +38,73 @@ export class Player {
   private noise?: AudioBuffer;
   private music?: Playback;
   private timbres = new Map<string, Timbre>();
+  private voices = new Map<string, GainNode>();
+  private silent = new Set<string>();
   private next = 0;
-  /** This position in the score sounds at this time of the audio clock. */
-  private anchor = { position: 0, time: 0 };
+  private part: Part = { from: 0, lead: [], beats: [] };
+  private nextLead = 0;
+  private nextBeat = 0;
+  /** `position` in the score sounds at `time` of the audio clock. There is one for now and, close to the end of a loop, one for the next time round. */
+  private anchors: { position: number; time: number; first: number }[] = [];
   private rate = 1;
+  /** Clicks on every beat. */
+  metronome = false;
 
   constructor(private ended: () => void) {}
 
   get playing() { return this.bus !== undefined; }
 
-  /** Seconds into the score, at its own tempo. */
+  /** Seconds into the score, at its own tempo. It waits at the start while the beats are counted in. */
   get position() {
-    return this.anchor.position + (this.context ? Math.max(0, this.context.currentTime - this.anchor.time) * this.rate : 0);
+    const anchor = this.anchor;
+    return anchor ? Math.max(anchor.first, this.at(anchor)) : 0;
+  }
+
+  private get anchor() {
+    const now = this.context?.currentTime ?? 0;
+    return this.anchors.findLast(a => a.time <= now) ?? this.anchors[0];
+  }
+
+  private at({ position, time }: { position: number; time: number }) {
+    return position + Math.max(0, this.context!.currentTime - time) * this.rate;
   }
 
   set speed(rate: number) {
-    if (this.playing && this.context && this.context.currentTime > this.anchor.time) {
-      this.anchor = { position: this.position, time: this.context.currentTime };
+    const { anchor, context } = this;
+    if (this.playing && anchor && context && context.currentTime > anchor.time) {
+      const now = context.currentTime;
+      const later = this.anchors.filter(a => a.time > now).map(a => ({ ...a, time: now + (a.time - now) * this.rate / rate }));
+      this.anchors = [{ ...anchor, position: this.at(anchor), time: now }, ...later];
     }
     this.rate = rate;
   }
 
-  start(score: Score, music: Playback, from = 0) {
+  /** Voices that are not heard. */
+  set muted(voices: Set<string>) {
+    this.silent = voices;
+    for (const [id, { gain }] of this.voices) gain.setTargetAtTime(voices.has(id) ? 0 : 1, this.context!.currentTime, 0.02);
+  }
+
+  start(score: Score, music: Playback, part: Part) {
     this.stop();
     const context = this.context ??= new AudioContext();
     void context.resume();
     this.music = music;
+    this.part = part;
     this.timbres = new Map(score.voices.map(v => [v.id, timbreOf(score, v.id)]));
-    this.bus = context.createGain();
-    this.bus.gain.value = 0.8;
+    const bus = this.bus = context.createGain();
+    bus.gain.value = 0.8;
     const limiter = context.createDynamicsCompressor();
-    this.bus.connect(limiter).connect(context.destination);
-    this.anchor = { position: from, time: context.currentTime + LEAD_IN };
-    this.next = music.notes.findIndex(n => n.start >= from - 1e-6);
-    if (this.next < 0) this.next = music.notes.length;
+    bus.connect(limiter).connect(context.destination);
+    this.voices = new Map(score.voices.map(({ id }) => {
+      const gain = new GainNode(context, { gain: this.silent.has(id) ? 0 : 1 });
+      gain.connect(bus);
+      return [id, gain];
+    }));
+    const position = Math.min(part.from, part.lead[0]?.at ?? part.from);
+    this.anchors = [{ position, time: context.currentTime + LEAD_IN, first: part.from }];
+    this.nextLead = 0;
+    this.seek(part.from);
     this.schedule();
     this.timer = window.setInterval(() => this.schedule(), 60);
   }
@@ -74,19 +118,67 @@ export class Player {
     setTimeout(() => bus.disconnect(), 300);
   }
 
-  private schedule() {
-    const { context, music } = this;
-    if (!context || !music || !this.bus) return;
-    const horizon = this.position + AHEAD * this.rate;
-    for (; this.next < music.notes.length && music.notes[this.next]!.start <= horizon; this.next++) {
-      const note = music.notes[this.next]!;
-      const at = this.anchor.time + (note.start - this.anchor.position) / this.rate;
-      this.sound(note, Math.max(at, context.currentTime), note.duration / this.rate);
+  /** Goes to a place in the score, for the last of the anchors. */
+  private seek(from: number) {
+    const { notes } = this.music!;
+    const { beats } = this.part;
+    const first = <T>(list: T[], at: (item: T) => number) => {
+      const found = list.findIndex(item => at(item) >= from - 1e-6);
+      return found < 0 ? list.length : found;
+    };
+    this.next = first(notes, n => n.start);
+    this.nextBeat = first(beats, b => b.at);
+    // What is held over from before is still heard, unless it was plucked.
+    for (const note of notes.slice(0, this.next)) {
+      const left = note.start + note.duration - from;
+      if (left < 0.05 || !/bowed|blown/.test(this.timbres.get(note.voice)!)) continue;
+      const { id, voice, velocity, colour, flutter } = note;
+      this.play({ id, voice, velocity, colour, flutter, start: from, duration: left, midi: note.midi + (note.bend?.at(-1)?.semitones ?? 0) });
     }
-    if (this.position > music.duration + 0.6 * this.rate) {
+  }
+
+  private play(note: PlaybackNote) {
+    const end = Math.min(note.start + note.duration, this.part.loop?.to ?? Infinity);
+    this.sound(note, this.timeOf(note.start), (end - note.start) / this.rate);
+  }
+
+  /** When a place in the score sounds, this time round. */
+  private timeOf(at: number) {
+    const { position, time } = this.anchors.at(-1)!;
+    return Math.max(this.context!.currentTime, time + (at - position) / this.rate);
+  }
+
+  private schedule() {
+    const { context, music, part: { loop, lead, beats } } = this;
+    if (!context || !music || !this.bus) return;
+    for (;;) {
+      const latest = this.anchors.at(-1)!;
+      const horizon = latest.position + (context.currentTime + AHEAD - latest.time) * this.rate;
+      const until = Math.min(horizon, loop ? loop.to - 1e-6 : Infinity);
+      for (; this.nextLead < lead.length && lead[this.nextLead]!.at <= until; this.nextLead++) this.click(lead[this.nextLead]!);
+      for (; this.nextBeat < beats.length && beats[this.nextBeat]!.at <= until; this.nextBeat++) if (this.metronome) this.click(beats[this.nextBeat]!);
+      for (; this.next < music.notes.length && music.notes[this.next]!.start <= until; this.next++) this.play(music.notes[this.next]!);
+      if (!loop || horizon < loop.to) break;
+      const now = this.anchor!;
+      this.anchors = [...(now === latest ? [] : [now]), latest, { position: loop.from, time: latest.time + (loop.to - latest.position) / this.rate, first: loop.from }];
+      this.seek(loop.from);
+    }
+    if (!loop && this.position > music.duration + 0.6 * this.rate) {
       this.stop();
       this.ended();
     }
+  }
+
+  private click({ at, strong }: Beat) {
+    const context = this.context!;
+    const start = this.timeOf(at);
+    const tone = new OscillatorNode(context, { type: 'square', frequency: strong ? 1760 : 1175 });
+    const out = new GainNode(context, { gain: 0 });
+    out.gain.setValueAtTime(strong ? 0.22 : 0.14, start);
+    out.gain.exponentialRampToValueAtTime(0.001, start + 0.045);
+    tone.connect(out).connect(this.bus!);
+    tone.start(start);
+    tone.stop(start + 0.05);
   }
 
   private sound(note: PlaybackNote, at: number, duration: number) {
@@ -94,10 +186,11 @@ export class Player {
     const frequency = 440 * 2 ** ((note.midi - 69) / 12);
     const loudness = (note.velocity / 127) ** 1.6;
     const out = context.createGain();
+    const voice = this.voices.get(note.voice)!;
     const timbre = this.timbres.get(note.voice);
     if (timbre === 'plucked' || timbre === 'ringing') {
       // Once plucked, a string can only fade by itself.
-      out.connect(this.bus!);
+      out.connect(voice);
       const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing', note.colour);
       const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
       this.bend(source.playbackRate, note, at, frequency / own);
@@ -113,7 +206,7 @@ export class Player {
     }
 
     const swell = context.createGain();
-    out.connect(swell).connect(this.bus!);
+    out.connect(swell).connect(voice);
     note.swell?.forEach((point, i) => {
       const gain = (point.velocity / note.velocity) ** 1.6;
       if (!i) swell.gain.setValueAtTime(gain, at);
@@ -124,7 +217,7 @@ export class Player {
       const flutter = new GainNode(context, { gain: 0.65 });
       tongue.connect(new GainNode(context, { gain: 0.35 })).connect(flutter.gain);
       swell.disconnect();
-      swell.connect(flutter).connect(this.bus!);
+      swell.connect(flutter).connect(voice);
       tongue.start(at);
       tongue.stop(at + duration + 0.3);
     }

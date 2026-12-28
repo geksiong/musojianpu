@@ -29,6 +29,13 @@ button.primary { min-width: 76px; border-color: var(--button); background: var(-
 button.primary:hover { background: #982b10; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.bar input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--button); }
+#practise[aria-expanded=true] { border-color: var(--red); color: var(--red); }
+#practice { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 4px 20px; color: var(--quiet); }
+#practice label { min-height: 32px; color: var(--ink); cursor: pointer; }
+.loop, #voices { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+#voices { column-gap: 14px; }
+#practice input[type=number] { width: 60px; min-height: 32px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; }
 .speed input { width: 110px; accent-color: var(--button); }
 .speed output { min-width: 4ch; font-variant-numeric: tabular-nums; }
 
@@ -59,6 +66,7 @@ section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #paper svg { display: block; }
 #paper .mj-event { cursor: pointer; }
 #paper .mj-event > rect:first-child { rx: 4px; }
+#paper .mj-event.looped > rect:first-child { fill: #1f7a681f; }
 #paper .mj-event:hover > rect:first-child { fill: #1b201e12; }
 #paper .mj-event.at > rect:first-child { fill: #c23e1e2b; }
 #paper .mj-event.playing { color: #c23e1e; }
@@ -78,6 +86,11 @@ section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #text, #marks, select { font-size: 16px; }
   button, select { min-height: 40px; }
   .actions button { padding: 0 9px; }
+  .bar { column-gap: 12px; }
+  .speed input { width: 76px; }
+  #practise { padding: 0 9px; }
+  #practice input[type=number] { min-height: 40px; font-size: 16px; }
+  #practice label { min-height: 40px; }
 }
 @media print {
   @page { size: A4; margin: 0; }
