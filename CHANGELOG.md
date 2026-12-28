@@ -14,8 +14,8 @@
   - The [API](docs/api.md#playback) lists what each marking does and what is not played. Speeds and widths are estimates of common playing.
 - **An editor** at https://geksiong.github.io/musojianpu/, to write a score, see it and hear it.
 - **减字 as outlines.** Pass a `JianziFont` as `jianziFont`, and the SVG shows 减字 without a font, also in an `<img>` or on GitHub. A URL still works as before.
-- The package can be installed straight from GitHub: `npm install github:geksiong/musojianpu`.
-- An [API reference](docs/api.md), and an MIT license. The JianZiPu font keeps its own, the SIL Open Font License.
+- The package builds itself when it is installed from GitHub, so `npm install github:geksiong/musojianpu` gives the latest version.
+- An [API reference](docs/api.md).
 
 ### Corrected
 
