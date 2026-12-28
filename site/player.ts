@@ -98,7 +98,7 @@ export class Player {
     if (timbre === 'plucked' || timbre === 'ringing') {
       // Once plucked, a string can only fade by itself.
       out.connect(this.bus!);
-      const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing');
+      const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing', note.colour);
       const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
       this.bend(source.playbackRate, note, at, frequency / own);
       const end = at + duration + 0.25;
@@ -130,19 +130,36 @@ export class Player {
     }
     const bowed = timbre === 'bowed';
     const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 4);
-    const peak = loudness * (bowed ? 0.2 : 0.34);
+    const peak = loudness * (bowed ? 0.2 : 0.34) * (note.colour === 'harmonic' ? 0.8 : 1);
     const end = at + duration;
     out.gain.setValueAtTime(0, at);
     out.gain.linearRampToValueAtTime(peak, at + attack);
     out.gain.setTargetAtTime(peak * 0.82, at + attack, 0.3);
     out.gain.setTargetAtTime(0, Math.max(at + attack, end - 0.02), 0.03);
-    const tone = new OscillatorNode(context, { type: bowed ? 'sawtooth' : 'triangle', frequency });
+    // A harmonic is close to a pure tone.
+    const pure = note.colour === 'harmonic';
+    const tone = new OscillatorNode(context, { type: pure ? bowed ? 'triangle' : 'sine' : bowed ? 'sawtooth' : 'triangle', frequency });
     this.bend(tone.frequency, note, at, frequency);
     const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * (bowed ? 5 : 4)), Q: 0.8 });
     tone.connect(filter).connect(out);
     // Players let a held note swing a little even where nothing is written.
     const natural: Vibrato[] = note.duration > 0.5 && !note.grace ? [{ at: 0.25, duration: note.duration - 0.25, rate: 5, low: -0.06, high: 0.06 }] : [];
-    (note.vibrato ?? natural).forEach(v => this.swing(tone.detune, v, at, 100));
+    (note.vibrato ?? (note.covered ? [] : natural)).forEach(v => this.swing(tone.detune, v, at, 100));
+    if (note.covered) {
+      const muffle = context.createGain();
+      filter.disconnect();
+      filter.connect(muffle).connect(out);
+      for (const { at: from, duration: time, semitones } of note.covered) {
+        const start = at + from / this.rate;
+        for (const [parameter, open, closed] of [[tone.detune, 0, semitones * 100], [filter.frequency, filter.frequency.value, frequency * 1.2], [muffle.gain, 1, 0.6]] as const) {
+          // A finger takes a moment to close the hole, so this does not click.
+          parameter.setValueAtTime(open, start);
+          parameter.linearRampToValueAtTime(closed, start + 0.006);
+          parameter.setValueAtTime(closed, start + time / this.rate - 0.006);
+          parameter.linearRampToValueAtTime(open, start + time / this.rate);
+        }
+      }
+    }
     if (!bowed) {
       const breath = new AudioBufferSourceNode(context, { buffer: this.breath(), loop: true });
       const band = new BiquadFilterNode(context, { type: 'bandpass', frequency: frequency * 2, Q: 1.5 });
@@ -185,12 +202,16 @@ export class Player {
   }
 
   /** A plucked string by Karplus and Strong: a burst of noise that goes round and loses its edge. */
-  private string(midi: number, ringing: boolean) {
-    const id = `${midi}${ringing}`;
+  private string(midi: number, ringing: boolean, colour?: PlaybackNote['colour']) {
+    const id = `${midi}${ringing}${colour}`;
     let string = this.strings.get(id);
     if (!string) {
       const rate = this.context!.sampleRate;
       const frequency = 440 * 2 ** ((midi - 69) / 12);
+      if (colour === 'harmonic' || colour === 'twisted') {
+        this.strings.set(id, string = { buffer: this.partials(frequency, colour, ringing), frequency });
+        return string;
+      }
       const period = Math.max(2, Math.round(rate / frequency - 0.5));
       const buffer = this.context!.createBuffer(1, rate * (ringing ? 8 : 4), rate);
       const data = buffer.getChannelData(0);
@@ -199,14 +220,42 @@ export class Player {
       let mean = 0;
       for (let i = 0; i < period; i++) mean += data[i]! / period;
       for (let i = 0; i < period; i++) data[i]! -= mean;
-      const keep = 0.001 ** (1 / (frequency * (ringing ? 14 : Math.min(6, 900 / frequency + 1.2))));
+      const keep = 0.001 ** (1 / (frequency * (colour === 'choked' ? 0.22 : ringing ? 14 : Math.min(6, 900 / frequency + 1.2))));
       for (let i = period; i < data.length; i++) data[i] = keep * 0.5 * (data[i - period]! + (data[i - period - 1] ?? 0));
+      // A nail against the string makes it rattle.
+      if (colour === 'choked') for (let i = 0; i < data.length; i++) data[i] = Math.tanh(data[i]! * 6) * 0.6 + (Math.random() - 0.5) * 0.5 * Math.exp(-i / rate / 0.03);
       let top = 0;
       for (const v of data) top = Math.max(top, Math.abs(v));
       for (let i = 0; i < data.length; i++) data[i]! *= 0.7 / top;
       this.strings.set(id, string = { buffer, frequency: rate / (period + 0.5) });
     }
     return string;
+  }
+
+  /** Adds up single tones: a few clear ones for a harmonic, and many that clash for strings twisted together. */
+  private partials(frequency: number, colour: 'harmonic' | 'twisted', ringing: boolean): AudioBuffer {
+    const rate = this.context!.sampleRate;
+    const long = ringing ? 5 : 3;
+    /** How high, how loud, and seconds until it has faded to a third. */
+    const tones = colour === 'harmonic'
+      ? [[1, 1, long / 3], [2, 0.3, long / 6], [3, 0.12, long / 10], [4, 0.05, long / 16]]
+      : [[1, 0.6, 0.2], [1.06, 0.6, 0.17], [1.52, 0.5, 0.13], [2.17, 0.5, 0.12], [2.83, 0.45, 0.1], [3.91, 0.4, 0.08], [5.27, 0.35, 0.06]];
+    const buffer = this.context!.createBuffer(1, rate * (colour === 'harmonic' ? long : 1.5), rate);
+    const data = buffer.getChannelData(0);
+    for (const [ratio, amount, fade] of tones as [number, number, number][]) {
+      const turn = 2 * Math.PI * frequency * ratio / rate;
+      if (turn > 2.8) continue;
+      for (let i = 0; i < data.length; i++) data[i]! += amount * Math.sin(turn * i) * Math.exp(-i / rate / fade);
+    }
+    if (colour === 'twisted') for (let i = 0; i < data.length; i++) data[i]! += (Math.random() - 0.5) * 1.6 * Math.exp(-i / rate / 0.05);
+    let top = 0;
+    for (const v of data) top = Math.max(top, Math.abs(v));
+    // Clear tones last, so at the same height they would drown the other strings.
+    const level = colour === 'harmonic' ? 0.17 : 0.6;
+    const attack = rate * 0.003;
+    const tail = data.length - rate * 0.05;
+    for (let i = 0; i < data.length; i++) data[i]! *= level / top * Math.min(1, i / attack) * (i > tail ? (data.length - i) / (data.length - tail) : 1);
+    return buffer;
   }
 
   private breath() {

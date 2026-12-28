@@ -1,7 +1,7 @@
 /** Works out what a score sounds like: which notes, when and how loud, with repeats played out. */
 import { add, compare, frac, toNumber, type Fraction } from './fraction.js';
 import { fluteTonic, JianziReader, openStrings, stoppedInterval, tonic, toMidi, type HeldString } from './jianzi.js';
-import type { GraceGroup, Hairpin, JianziActionName, Measure, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
+import type { Change, GraceGroup, Hairpin, JianziActionName, Measure, Meter, NavigationMark, Note, Pitch, Score, Tempo } from './types.js';
 import { joinBars } from './voices.js';
 
 export interface PlaybackNote {
@@ -23,6 +23,18 @@ export interface PlaybackNote {
   vibrato?: Vibrato[];
   /** For 花舌: how many times a second the tongue interrupts the sound. */
   flutter?: number;
+  /** For 飞指: each time a finger passes over an open hole. The note is lower, duller and softer until the finger has gone by. */
+  covered?: Covered[];
+  /** For notes that do not have the usual sound: 泛音, 绞弦 and 煞音. */
+  colour?: 'harmonic' | 'twisted' | 'choked';
+}
+
+export interface Covered {
+  /** Seconds from the start of the note. */
+  at: number;
+  duration: number;
+  /** How far the pitch drops, on top of `bend`. Below 0. */
+  semitones: number;
 }
 
 /** Two points at the same time are a sudden change. */
@@ -61,8 +73,32 @@ export interface Playback {
   /** In order of time. */
   notes: PlaybackNote[];
   events: PlaybackEvent[];
+  /** The bars in the order they are played, repeats and all. */
+  bars: PlaybackBar[];
   /** In seconds. */
   duration: number;
+}
+
+export interface PlaybackBar {
+  /** As in the score. */
+  number: number;
+  /** In seconds. */
+  start: number;
+  /** Length in quarter notes. */
+  beats: number;
+  /** The key in force, such as `Bb`. */
+  key: string;
+  /** The meter in force. The bar can be shorter or longer. */
+  meter?: Meter | 'free';
+  /** Where its beats fall, from its start to its end. Time moves evenly from point to point. */
+  tempo: TempoPoint[];
+}
+
+export interface TempoPoint {
+  /** Quarter notes from the start of the bar. */
+  beat: number;
+  /** Seconds from the start of the bar. */
+  at: number;
 }
 
 export interface PlaybackOptions {
@@ -98,9 +134,16 @@ const FLUTTER = 22;
 /** Seconds that a 剁音 takes to fall to its note, and how much louder it is. */
 const CHOP = 0.06;
 const CHOP_ACCENT = 12;
+/** Seconds until the string is let go after a 点音. */
+const TOUCH = 0.07;
 /** Seconds for a 撞 to go up, and again to come back. */
 const BUMP = 0.07;
+/** For 飞指: seconds for the hand to go to and fro, from one pass over the hole to the one on the way back, and that the hole is covered. */
+const RUB = 0.18;
+const RUB_BACK = 0.075;
+const COVERED = 0.04;
 const ROLLS = new Set(['trem', 'lun', 'yao', 'gun']);
+const COLOURS: Record<string, PlaybackNote['colour']> = { harm: 'harmonic', aharm: 'harmonic', jiao: 'twisted', sha: 'choked' };
 type Swing = Pick<Vibrato, 'rate' | 'low' | 'high'>;
 const VIBRATO: Record<string, Swing> = {
   vib: { rate: 5.5, low: -0.3, high: 0.3 },
@@ -133,6 +176,16 @@ export function playback(score: Score, options: PlaybackOptions = {}): Playback 
   });
   const order = playingOrder(bars);
 
+  const meters = inForce(together, 'meter', score.header.meter);
+  const keys = inForce(together, 'key', score.header.key);
+  let begin = 0;
+  const played = order.map((b): PlaybackBar => {
+    const { at, length, tempo: points } = bars[b]!;
+    const start = begin;
+    begin += at(toNumber(length));
+    return { number: numbers[b]!, start, beats: toNumber(length), key: keys[b]!, ...(meters[b] && { meter: meters[b] }), tempo: points.map(beat => ({ beat, at: at(beat) })) };
+  });
+
   const events: PlaybackEvent[] = [];
   const notes: PlaybackNote[] = [];
   let duration = 0;
@@ -161,7 +214,23 @@ export function playback(score: Score, options: PlaybackOptions = {}): Playback 
     duration = Math.max(duration, from);
   }
   const byTime = (a: PlaybackEvent, b: PlaybackEvent) => a.start - b.start;
-  return { notes: notes.sort(byTime), events: events.sort(byTime), duration };
+  return { notes: notes.sort(byTime), events: events.sort(byTime), bars: played, duration };
+}
+
+/** The key or meter of each bar. A change after its first note is for the next one. */
+function inForce<K extends 'key' | 'meter'>(bars: Measure[][], what: K, first: Change[K]): Change[K][] {
+  let now = first;
+  return bars.map(measures => {
+    let here = now;
+    for (const { items } of measures) {
+      items.forEach((item, i) => {
+        if (item.kind !== 'change' || !item[what]) return;
+        now = item[what];
+        if (items.slice(0, i).every(o => o.kind === 'change')) here = now;
+      });
+    }
+    return here;
+  });
 }
 
 // ---- Pitch and loudness ----
@@ -177,6 +246,7 @@ interface Sound {
   accent: number;
   ornament: Ornament;
   sweep?: Sweep;
+  colour?: PlaybackNote['colour'];
   /** A chord whose notes begin one after the other, this many seconds apart. */
   spread?: { up: boolean; each: number };
   /** Reached by a guqin slide from the note before. */
@@ -214,6 +284,8 @@ interface Ornament {
   /** Tongued this many times. */
   strokes?: number;
   flutter?: boolean;
+  /** Fingers rub over the open holes. */
+  rub?: boolean;
   vibrato?: Swing;
 }
 
@@ -295,7 +367,9 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
     else if (name === 'sd') ornament.from = above;
     else if (name === 'sr' || name === 'tuixian' || name === 'laxian') ornament.turn = above;
     else if (name === 'duo') Object.assign(ornament, { from: above, slide: CHOP });
+    else if (name === 'dian') Object.assign(ornament, { from: neighbour(midi, one, MAJOR, 1), slide: TOUCH });
     else if (name === 'huashe') ornament.flutter = true;
+    else if (name === 'feizhi') ornament.rub = true;
     else if (name === 'dtu') ornament.strokes = 2;
     else if (name === 'ttu') ornament.strokes = 3;
     else if (name === 'tr') ornament.trill = neighbour(midi, one, MAJOR, 1);
@@ -359,7 +433,7 @@ function readVoice(score: Score, id: string): VoiceMusic {
           const touches = readTouches(note, midi[0], one);
           return {
             midi, before: touches.before, after: touches.after, afterAccent: touches.after.length ? PASSING : 0,
-            spread: readSpread(note), sweep: readSweep(note, midi, one), ornament: readOrnament(note, midi[0], one, held), velocity: 0, accent: 0
+            colour: note.decorations.map(d => COLOURS[d.name]).find(Boolean), spread: readSpread(note), sweep: readSweep(note, midi, one), ornament: readOrnament(note, midi[0], one, held), velocity: 0, accent: 0
           };
         };
         if (item.kind === 'extension') {
@@ -378,7 +452,8 @@ function readVoice(score: Score, id: string): VoiceMusic {
         const sound = read(item, midi, plucked && jianzi ? reader.held.findLast(h => !h.open) : undefined);
         written.push({
           note: item, sound: {
-            ...sound, before: [...group(item.graceBefore), ...sound.before], after: [...group(item.graceAfter), ...sound.after],
+            ...sound, ...(jianzi && plucked && reader.held.some(h => h.harmonic) && { colour: 'harmonic' as const }),
+            before: [...group(item.graceBefore), ...sound.before], after: [...group(item.graceAfter), ...sound.after],
             glides: !plucked && jianzi.actions.length > 0 && jianzi.actions.every(a => GLIDES.has(a.name))
           }
         });
@@ -534,6 +609,7 @@ interface Sounding {
   offset: number;
   bend: BendPoint[];
   vibrato: Vibrato[];
+  covered: Covered[];
   /** In seconds of the whole. */
   levels: SwellPoint[];
   accent: number;
@@ -633,8 +709,8 @@ class Player {
     const sounding = (m: number, own: Ornament, accent: number): Sounding => {
       const since = begins.get(m) ?? begin;
       return {
-        note: { id: note.id, voice: this.voice, start: since, duration: 0, midi: m, velocity, ...(own.flutter && { flutter: FLUTTER }) },
-        ornament: own, since, offset: 0, bend: [], vibrato: [], levels: [], accent
+        note: { id: note.id, voice: this.voice, start: since, duration: 0, midi: m, velocity, ...(own.flutter && { flutter: FLUTTER }), ...(sound.colour && !rung.includes(m) && { colour: sound.colour }) },
+        ornament: own, since, offset: 0, bend: [], vibrato: [], covered: [], levels: [], accent
       };
     };
     const added = fresh.map(m => sounding(m, m === midi[0] ? ornament : others, sound.accent));
@@ -704,13 +780,21 @@ function bendUntil(sounding: Sounding, end: number) {
     const time = Math.min(0.4, length * 0.4);
     move(length - time, time, sounding.offset + to);
   }
-  const { trill, roll, strokes, vibrato } = sounding.ornament;
+  const { trill, roll, strokes, vibrato, rub } = sounding.ornament;
+  if (rub) {
+    const first = from !== undefined ? steady : Math.min(0.06, length * 0.2);
+    for (let i = 0; ; i++) {
+      const at = first + (i >> 1) * RUB + (i % 2) * RUB_BACK;
+      if (at + COVERED > length) break;
+      sounding.covered.push({ at: start + at, duration: COVERED, semitones: -1 });
+    }
+  }
   if (vibrato && length - steady > 0.15) sounding.vibrato.push({ at: start + steady, duration: length - steady, ...vibrato });
   sounding.ornament = { trill, roll, strokes };
 }
 
 /** The strokes of a tremolo or of the tongue, and the notes of a trill, or else just the note. */
-function split({ note, ornament: { trill, roll, strokes }, bend, vibrato, levels, accent }: Sounding): PlaybackNote[] {
+function split({ note, ornament: { trill, roll, strokes }, bend, vibrato, covered, levels, accent }: Sounding): PlaybackNote[] {
   const { start, duration } = note;
   const swell = (from: number, to: number) => cut(levels, start + from, start + to).map(p => ({ ...p, velocity: p.velocity + accent }));
   const whole = swell(0, duration);
@@ -719,7 +803,7 @@ function split({ note, ornament: { trill, roll, strokes }, bend, vibrato, levels
   const each = roll ? STROKE : TRILL;
   // A trill ends on its own note, so it has an odd number.
   const count = roll ? Math.round(rolling / each) : strokes ?? (trill !== undefined ? Math.max(3, 2 * Math.round((duration / each - 1) / 2) + 1) : 1);
-  if (count < 2) return [{ ...note, ...swellOf(whole, start), ...(bend.length && { bend }), ...(vibrato.length && { vibrato }) }];
+  if (count < 2) return [{ ...note, ...swellOf(whole, start), ...(bend.length && { bend }), ...(vibrato.length && { vibrato }), ...(covered.length && { covered }) }];
   const step = rolling / count;
   return Array.from({ length: count }, (_, i): PlaybackNote => {
     const at = i * step;
@@ -762,7 +846,7 @@ interface TempoChange {
 const TEMPO_CHANGES: TempoChange['kind'][] = ['end', 'tempo', 'atempo', 'rit', 'accel'];
 
 /** Turns the beats of each bar into seconds, for all voices together: a tempo or fermata in one of them counts for everyone. */
-function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'length'>[] {
+function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'length' | 'tempo'>[] {
   const changes: TempoChange[] = [];
   const read = bars.map((measures, bar) => {
     const holds: { from: Fraction; to: Fraction }[] = [];
@@ -831,6 +915,7 @@ function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'leng
     const cuts = [frac(0), length, ...changes.filter(c => c.bar === bar).map(c => c.from), ...holds.flatMap(h => [h.from, h.to])].sort(compare);
     const pieces: { from: number; seconds: (beats: number) => number; before: number }[] = [];
     let before = 0;
+    const tempo = [0];
     cuts.forEach((from, i) => {
       follow(bar, from);
       const to = cuts[i + 1];
@@ -843,12 +928,15 @@ function timeBars(bars: Measure[][], firstTempo: number): Pick<Bar, 'at' | 'leng
       const seconds = (b: number) => held * (change ? 60 / change * Math.log(1 + change * b / begin) : b * (60 / begin));
       pieces.push({ from: toNumber(from), seconds, before });
       before += seconds(beats);
+      // A gradual change is close to even within half a beat.
+      const parts = change ? Math.ceil(beats * 2) : 1;
+      for (let part = 1; part <= parts; part++) tempo.push(toNumber(from) + beats * part / parts);
     });
     const at = (t: number): number => {
       const piece = pieces.findLast(p => p.from <= t);
       return piece ? piece.before + piece.seconds(t - piece.from) : 0;
     };
-    return { at, length };
+    return { at, length, tempo };
   });
 }
 
@@ -861,6 +949,8 @@ interface Bar {
   /** Seconds from the start of the bar to a beat of it. */
   at: (beats: number) => number;
   length: Fraction;
+  /** Beats between which the tempo is even. */
+  tempo: number[];
   opens: boolean;
   closes: boolean;
   endsSection: boolean;

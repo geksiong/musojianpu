@@ -119,8 +119,9 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 
 | `Playback` | Holds |
 |---|---|
-| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes and those passed in a sweep, `swell` for notes that get louder or softer, `bend` for slides, `vibrato`, and `flutter` |
+| `notes` | What to play, in order of time: `id`, `voice`, `start` and `duration` in seconds, `midi` pitch, `velocity` (1 to 127), `grace` for grace notes and those passed in a sweep, `swell` for notes that get louder or softer, `bend` for slides, `vibrato`, `flutter`, `covered`, and `colour` |
 | `events` | Every note, rest and `-` as it goes by: `id`, `voice`, `start` and `duration`, for highlighting |
+| `bars` | The bars as they are played: `number`, `start` in seconds, `beats` (length in quarter notes), `key`, `meter`, and `tempo`, a list of points `{ beat, at }` that says at how many seconds from the start of the bar each beat falls |
 | `duration` | Length of the whole in seconds |
 
 `options.tempo` is the number of quarter notes per minute until the score gives a tempo, 80 by default.
@@ -141,7 +142,8 @@ Works out what the score sounds like. It makes no sound itself: give the notes t
 - `sao` strums a chord from the lowest note up and `fu` from the highest down, much faster than `arp`. `tuixian` and `laxian` bend up to the next pentatonic note and back.
 - `dtu` and `ttu` divide a note into two or three. `huashe` sets `flutter`, the number of times a second that the tongue interrupts the sound. `duo` is louder and falls quickly onto the note from the pentatonic one above. `撞` goes up to the next note of the scale and straight back.
 - Ornaments on a `-` start there. The note goes on if it only slides or swings, and begins again for a trill, tremolo, tonguing, quick notes or a sweep.
-- Markings that only change the colour of the sound, such as `harm`, `jiao` and `sha`, are not played, nor are `an`, `dian` and `feizhi`.
+- `colour` is for notes with a different sound: `'harmonic'` for `harm`, `aharm` and 减字 with `泛`, `'twisted'` for `jiao` (two strings twisted together, more noise than pitch) and `'choked'` for `sha` (a nail against the string). `midi` is the pitch as written.
+- `dian` begins on the next note of the major scale above and drops to its own at once. `feizhi` sets `covered`, a list of `{ at, duration, semitones }`: each time a finger rubs past an open hole the note is lower by that much, and should sound duller and softer, until the finger has gone by. It is left out within trills, tremolo and tonguing. `an` changes nothing, as the note is written at the pitch the string is pressed to.
 - The digit 1 lies between B♭3 and A4. It is an octave higher for the dizi, and for the guqin it is where the strings really sound.
 
 ```ts
@@ -156,6 +158,20 @@ for (const { midi, start, duration } of notes) {
 ```
 
 `site/player.ts` is a fuller example, with plucked, bowed and blown sounds.
+
+### `midiFile(score: Score, options?: PlaybackOptions): Uint8Array`
+
+Writes what `playback` gives as a Standard MIDI File, with a track for each voice, for notation programs, sequencers and samplers.
+
+- Bars and beats fall where they are written, with `rit`, `accel` and fermatas as changes of tempo. A bar of another length, such as a pickup, has its own time signature.
+- Key signatures are written as major keys, like `K:`. A change after the first note of a bar shows from the next bar on.
+- Repeats are played out.
+- Slides and vibrato are pitch bends; the swells, 花舌 and 飞指 of bowed and blown instruments are changes of expression (controller 11). These count for a whole voice at a time, so the notes of a chord share them.
+- Every voice gets the closest General MIDI sound to its instrument, such as Fiddle for erhu and Koto for guzheng, or a piano if there is none. `colour` is left out.
+
+```ts
+await writeFile('score.mid', midiFile(parse(text)));
+```
 
 ## Guqin and shakuhachi
 

@@ -1,4 +1,4 @@
-import { JianziFont, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
+import { JianziFont, midiFile, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
 import fontUrl from '../fonts/JianZiPu.ttf?url';
 import { Player } from './player.js';
 import { forget, fromLink, load, save, sources, toLink, type Source } from './scores.js';
@@ -273,14 +273,15 @@ $('share').addEventListener('click', async () => {
     prompt('Copy this link:', link);
   }
 });
-$('download').addEventListener('click', () => {
-  const svg = render(score, { ...options(), color: '#111', background: '#fff' });
+function download(content: BlobPart, type: string, ending: string) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  link.download = `${(score.header.title ?? '').replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'score'}.svg`;
+  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.download = `${(score.header.title ?? '').replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'score'}.${ending}`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-});
+}
+$('download').addEventListener('click', () => download(render(score, { ...options(), color: '#111', background: '#fff' }), 'image/svg+xml', 'svg'));
+$('midi').addEventListener('click', () => download(midiFile(score), 'audio/midi', 'mid'));
 const fillPages = () => { $('pages').innerHTML = renderPages(score, options()).join(''); };
 addEventListener('beforeprint', fillPages);
 addEventListener('afterprint', () => $('pages').replaceChildren());

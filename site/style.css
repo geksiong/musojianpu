@@ -77,6 +77,7 @@ section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   /* Smaller text makes phones zoom in on it. */
   #text, #marks, select { font-size: 16px; }
   button, select { min-height: 40px; }
+  .actions button { padding: 0 9px; }
 }
 @media print {
   @page { size: A4; margin: 0; }

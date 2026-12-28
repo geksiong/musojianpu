@@ -369,6 +369,24 @@ describe('ornaments', () => {
     expect(note!.bend).toEqual([{ at: 0, semitones: 2 }, { at: 0.06, semitones: 0 }]);
     expect(note!.velocity).toBe(next!.velocity + 12);
   });
+  it('touches a string for 点音, and leaves 按音 as written', () => {
+    expect(bends('!dian!1')[0]).toEqual([[0, 2], [0.07, 0]]);
+    const [pressed] = play('!an!4').notes;
+    expect(pressed).toMatchObject({ midi: 65 });
+    expect(pressed!.bend).toBeUndefined();
+  });
+  it('rubs over the open holes for 飞指', () => {
+    const [note] = play('I:instrument dizi\n!feizhi!1 -').notes;
+    const covered = note!.covered!;
+    expect(covered.slice(0, 3).map(c => rounded(c.at))).toEqual([0.06, 0.135, 0.24].map(rounded));
+    expect(covered.every((c, i) => c.semitones === -1 && c.at >= (i ? covered[i - 1]!.at + covered[i - 1]!.duration : 0) && c.at + c.duration <= note!.duration)).toBe(true);
+    expect(note!.vibrato).toBeUndefined();
+  });
+  it('starts 飞指 on a -', () => {
+    const { notes } = play('Q:60\n1 !feizhi!- 2');
+    expect(notes).toHaveLength(2);
+    expect(notes[0]!.covered![0]!.at).toBeGreaterThan(1);
+  });
   it('pushes and pulls a string', () => {
     expect(bends('!tuixian!1')).toEqual(bends('!sr!1'));
     expect(bends('!laxian!1')).toEqual(bends('!sr!1'));
@@ -431,6 +449,11 @@ describe('ornaments', () => {
       expect(flute('ロ')).toBeUndefined();
     });
   });
+  it('gives notes a colour', () => {
+    const colours = (text: string) => play(text).notes.map(n => n.colour);
+    expect(colours('!harm!1 !aharm!1 !jiao!1 !sha!1 1')).toEqual(['harmonic', 'harmonic', 'twisted', 'choked', undefined]);
+    expect(colours('K:F\nx x x\nq: 泛七勾三 大九勾三 散挑七')).toEqual(['harmonic', undefined, undefined]);
+  });
   describe('on the guqin', () => {
     it('goes up and back in a 撞', () => {
       const [note] = play('I:instrument guqin\nK:F\nx -\nq: 大七勾一,撞').notes;
@@ -463,6 +486,17 @@ describe('ornaments', () => {
   });
 });
 
+describe('bars', () => {
+  it('come in the order they are played, with their beats', () => {
+    const { bars, duration } = play('M:2/4\n1 2 :| [M:3/4] 1 !fermata!2 3 |]');
+    expect(bars.map(b => [b.number, b.start, b.beats, b.meter])).toEqual([
+      [1, 0, 2, { numerator: 2, denominator: 4 }], [1, 2, 2, { numerator: 2, denominator: 4 }], [2, 4, 3, { numerator: 3, denominator: 4 }]
+    ]);
+    expect(bars[2]!.tempo).toEqual([{ beat: 0, at: 0 }, { beat: 1, at: 1 }, { beat: 2, at: 2.75 }, { beat: 3, at: 3.75 }]);
+    expect(duration).toBe(7.75);
+  });
+});
+
 describe('events', () => {
   it('lists rests, extensions and tied notes too, each time they come by', () => {
     const score = parse('Q:60\n|: 1~ 1 - 0 :|');
@@ -471,7 +505,7 @@ describe('events', () => {
     expect(ids.slice(4)).toEqual(ids.slice(0, 4));
   });
   it('has nothing for an empty score', () => {
-    expect(playback(parse(''))).toEqual({ notes: [], events: [], duration: 0 });
+    expect(playback(parse(''))).toEqual({ notes: [], events: [], bars: [], duration: 0 });
   });
 });
 

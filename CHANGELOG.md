@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+### New
+
+- **MIDI files.** `midiFile(score)` writes a score for other music software, with its bars, key signatures, tempo changes, slides, vibrato and swells. The editor has a button for it.
+- **Tone colours.** 泛音, 人工泛音, 绞弦, 煞音 and guqin harmonics have a `colour` in the playback, and their own sounds in the editor.
+- **点音 and 飞指** are played. 按音 sounds as written.
+- `playback` also gives the `bars` as they are played, with their key and the time of each beat.
+
 ## 0.7.0 (2026-12-28)
 
 ### Changed
