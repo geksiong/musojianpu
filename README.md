@@ -37,7 +37,7 @@ The package is not on npm. Install it from GitHub, which also builds it:
 npm install github:geksiong/musojianpu
 ```
 
-To stay on one version, add its tag: `github:geksiong/musojianpu#v0.7.0`.
+To stay on one version, add its tag: `github:geksiong/musojianpu#v0.8.0`. From 0.8.0 on, tags hold the built files, so they also install with `--ignore-scripts`.
 
 It is an ES module.
 
