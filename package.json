@@ -1,8 +1,8 @@
 {
   "name": "musojianpu",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
-  "description": "Jianpu (numbered notation) text format, parser and SVG renderer",
+  "description": "Jianpu (numbered notation) text format, parser, SVG renderer and playback",
   "license": "MIT AND OFL-1.1",
   "type": "module",
   "main": "./dist/index.js",
@@ -15,6 +15,7 @@
     "./fonts/*": "./fonts/*"
   },
   "files": [
+    "CHANGELOG.md",
     "dist",
     "docs",
     "fonts"

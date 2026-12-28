@@ -27,6 +27,7 @@ It covers:
 - [Syntax](docs/syntax.md): how to write a score
 - [API](docs/api.md): functions, options, the parsed score, SVG classes and diagnostics
 - [`examples/`](examples): complete scores (`.jianpu`) with their drawings (`.svg`)
+- [Changes](CHANGELOG.md): what is new in each version
 
 ## Install
 
@@ -35,6 +36,8 @@ The package is not on npm. Install it from GitHub, which also builds it:
 ```sh
 npm install github:geksiong/musojianpu
 ```
+
+To stay on one version, add its tag: `github:geksiong/musojianpu#v0.7.0`.
 
 It is an ES module.
 
