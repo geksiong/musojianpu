@@ -22,6 +22,8 @@ export interface Bar {
 
 export type Part = { kind: 'section' | 'text'; text: string } | { kind: 'bars'; bars: Bar[] };
 
+export const INSTRUMENT_NAMES: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴', shakuhachi: '尺八' };
+
 export const isTwoHanded = (instrument: string | undefined) => /^(guzheng|古[筝箏])$/i.test(instrument ?? '');
 
 export function lineUp(score: Score): { voices: { id: string; name?: string; verses: number }[]; parts: Part[] } {

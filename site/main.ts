@@ -1,4 +1,4 @@
-import { JianziFont, midiFile, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
+import { JianziFont, midiFile, musicXml, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
 import fontUrl from '../fonts/JianZiPu.ttf?url';
 import { Player } from './player.js';
 import { beatsOf, countIn, loopRange } from './practice.js';
@@ -392,6 +392,17 @@ function download(content: BlobPart, type: string, ending: string) {
 }
 $('download').addEventListener('click', () => download(render(score, { ...options(), color: '#111', background: '#fff' }), 'image/svg+xml', 'svg'));
 $('midi').addEventListener('click', () => download(midiFile(score), 'audio/midi', 'mid'));
+$('musicxml').addEventListener('click', () => download(musicXml(score), 'application/vnd.recordare.musicxml+xml', 'musicxml'));
+const menu = $<HTMLDetailsElement>('save');
+addEventListener('click', e => {
+  const target = e.target as Element;
+  if (!menu.contains(target) || target.closest('#save button')) menu.open = false;
+});
+menu.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !menu.open) return;
+  menu.open = false;
+  menu.querySelector('summary')!.focus();
+});
 const fillPages = () => { $('pages').innerHTML = renderPages(score, options()).join(''); };
 addEventListener('beforeprint', fillPages);
 addEventListener('afterprint', () => $('pages').replaceChildren());

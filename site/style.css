@@ -21,14 +21,22 @@ h1 { margin: 0; font-size: 16px; font-weight: 650; }
 nav { display: flex; gap: 16px; margin-left: auto; }
 a { color: inherit; text-underline-offset: 3px; }
 label { display: inline-flex; align-items: center; gap: 8px; color: var(--quiet); }
-button, select { min-height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; }
+button, select, summary { min-height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; }
 select { max-width: 240px; padding: 0 8px; }
-button { cursor: pointer; white-space: nowrap; }
-button:hover, select:hover { border-color: var(--quiet); }
+button, summary { cursor: pointer; white-space: nowrap; }
+button:hover, select:hover, summary:hover { border-color: var(--quiet); }
 button.primary { min-width: 76px; border-color: var(--button); background: var(--button); color: #fff; font-weight: 600; }
 button.primary:hover { background: #982b10; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+#save { position: relative; }
+#save summary { display: flex; align-items: center; gap: 6px; list-style: none; user-select: none; }
+#save summary::-webkit-details-marker { display: none; }
+#save summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+#save div { position: absolute; top: calc(100% + 4px); right: 0; z-index: 2; display: grid; padding: 4px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); box-shadow: 0 4px 16px #0003; }
+#save div button { display: flex; justify-content: space-between; gap: 24px; align-items: center; border: 0; background: none; text-align: left; }
+#save div button:hover, #save div button:focus-visible { background: var(--ground); }
+#save div span { color: var(--quiet); font-size: 12px; }
 .bar input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--button); }
 #practise[aria-expanded=true] { border-color: var(--red); color: var(--red); }
 #practice { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 4px 20px; color: var(--quiet); }
@@ -84,7 +92,9 @@ section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #desk { overflow-x: auto; padding: 8px 8px 32px; }
   /* Smaller text makes phones zoom in on it. */
   #text, #marks, select { font-size: 16px; }
-  button, select { min-height: 40px; }
+  button, select, summary { min-height: 40px; }
+  /* The menu opens to the side where there is room. */
+  #save div { right: auto; left: 0; }
   .actions button { padding: 0 9px; }
   .bar { column-gap: 12px; }
   .speed input { width: 76px; }

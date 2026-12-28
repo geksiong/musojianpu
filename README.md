@@ -21,6 +21,7 @@ It covers:
 - shakuhachi fingerings of the Kinko and Tozan schools
 - pages for printing
 - playback: the notes with their times, with repeats played out, also as a MIDI file
+- MusicXML, to go on in staff notation
 
 ## Documentation
 
@@ -62,7 +63,7 @@ const svg = render(score, { width: 800 }); // an SVG document as a string
 
 For printing, `renderPages(score)` returns an array of SVG documents, one per page, in the proportions of A4.
 
-To hear the score, `playback(score)` gives every note with its pitch, start and length in seconds, and `midiFile(score)` writes a MIDI file. See the [API](docs/api.md#playback).
+To hear the score, `playback(score)` gives every note with its pitch, start and length in seconds, and `midiFile(score)` writes a MIDI file. See the [API](docs/api.md#playback). To open the score as staff notation, in MuseScore for example, save what `musicXml(score)` returns as a `.musicxml` file.
 
 ## Views
 

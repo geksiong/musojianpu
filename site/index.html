@@ -35,8 +35,14 @@
       <label id="views" hidden>View <select id="view"></select></label>
       <span class="actions">
         <button id="share">Copy link</button>
-        <button id="download">Save SVG</button>
-        <button id="midi">Save MIDI</button>
+        <details id="save">
+          <summary>Save</summary>
+          <div>
+            <button id="download">Picture <span>SVG</span></button>
+            <button id="midi">Sound <span>MIDI</span></button>
+            <button id="musicxml">Staff notation <span>MusicXML</span></button>
+          </div>
+        </details>
         <button id="print">Print</button>
       </span>
       <div id="practice" role="group" aria-label="Practice" hidden>

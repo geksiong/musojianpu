@@ -58,6 +58,10 @@ const NAVIGATION: Record<string, NavigationMark> = {
   segue: 'segue', attacca: 'attacca'
 };
 
+/** What a marking is called in Chinese, as short as it gets. */
+export const chineseName = ({ name, category }: Decoration): string | undefined =>
+  TABLES[category][name]?.split(' ').find(alias => /\p{Script=Han}/u.test(alias));
+
 export const lookupDecoration = (raw: string): Decoration | undefined => LOOKUP.get(raw.toLowerCase());
 
 /** Ignores case, dots and spaces, so "D.C. al Fine" works. */

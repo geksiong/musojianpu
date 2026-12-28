@@ -218,7 +218,7 @@ export function playback(score: Score, options: PlaybackOptions = {}): Playback 
 }
 
 /** The key or meter of each bar. A change after its first note is for the next one. */
-function inForce<K extends 'key' | 'meter'>(bars: Measure[][], what: K, first: Change[K]): Change[K][] {
+export function inForce<K extends 'key' | 'meter'>(bars: Measure[][], what: K, first: Change[K]): Change[K][] {
   let now = first;
   return bars.map(measures => {
     let here = now;
@@ -300,8 +300,14 @@ interface VoiceMusic {
   levels: Map<string, SwellPoint[]>;
 }
 
+/** 减字 are for the guqin, even if the score does not name it. */
+export function instrumentOf(score: Score, voice: string): string | undefined {
+  const hasJianzi = () => score.blocks.some(b => b.kind === 'music' && b.voice === voice && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
+  return score.header.settings.instrument ?? (hasJianzi() ? 'guqin' : undefined);
+}
+
 /** Pitch of the digit 1 without dots, in the register of the instrument. */
-function middleOne(key: string, instrument = ''): number {
+export function middleOne(key: string, instrument = ''): number {
   if (/^(guqin|古琴|七弦琴)$/i.test(instrument)) return tonic(key) - 12;
   if (/^(dizi|笛子?|曲笛|梆笛|竹笛)$/i.test(instrument)) return fluteTonic(key) + 12;
   return fluteTonic(key);
@@ -398,9 +404,7 @@ function readOrnament(note: Note, midi: number | undefined, one: number, held: H
 
 function readVoice(score: Score, id: string): VoiceMusic {
   const { settings, key: firstKey } = score.header;
-  // 减字 are for the guqin, even if the score does not name it.
-  const hasJianzi = score.blocks.some(b => b.kind === 'music' && b.voice === id && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
-  const instrument = settings.instrument ?? (hasJianzi ? 'guqin' : undefined);
+  const instrument = instrumentOf(score, id);
   const bars = new Map<number, Measure>();
   const written: { note: Note; sound: Sound }[] = [];
   const added: VoiceMusic['added'] = new Map();
@@ -960,7 +964,7 @@ interface Bar {
 }
 
 /** "1,2" and "1-3" as numbers. */
-function readEndings(label: string | undefined): number[] | undefined {
+export function readEndings(label: string | undefined): number[] | undefined {
   const numbers = (label ?? '').split(',').flatMap(part => {
     const [from, to = from] = part.split('-').map(Number);
     return from && to && to >= from && to < 100 ? Array.from({ length: to - from + 1 }, (_, i) => from + i) : [];

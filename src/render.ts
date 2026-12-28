@@ -4,7 +4,7 @@ import {
 import { hasJianzi, JIANZI_SIZE, jianziGlyphs, JianziView } from './jianzi-view.js';
 import type { JianziFont } from './jianzi-font.js';
 import { toNumber } from './fraction.js';
-import { bracket, isTwoHanded, lineUp, type Bar, type Column } from './voices.js';
+import { bracket, INSTRUMENT_NAMES, isTwoHanded, lineUp, type Bar, type Column } from './voices.js';
 import { isShakuhachi, KANA_FONT, schoolOf, shakuhachiGlyphs } from './shakuhachi.js';
 import { FRAME_EDGE, FRAME_GAP, type Strip } from './columns.js';
 import { ShakuhachiView } from './shakuhachi-view.js';
@@ -400,8 +400,7 @@ class Renderer {
   }
 
   private setup(s: Record<string, string>): string {
-    const names: Record<string, string> = { erhu: '二胡', pipa: '琵琶', guzheng: '古筝', dizi: '笛子', xiao: '洞箫', guqin: '古琴', shakuhachi: '尺八' };
-    const instrument = s.instrument && (names[s.instrument.toLowerCase()] ?? s.instrument);
+    const instrument = s.instrument && (INSTRUMENT_NAMES[s.instrument.toLowerCase()] ?? s.instrument);
     const strings = s.strings && (/^\d-\d$/.test(s.strings) ? `${s.strings}弦` : s.strings);
     const school = isShakuhachi(s.instrument) && s.school ? SCHOOLS[this.school] : undefined;
     return [instrument, strings, s.flute, s.fingering, school].filter(Boolean).join(' · ');

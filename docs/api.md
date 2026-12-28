@@ -173,6 +173,24 @@ Writes what `playback` gives as a Standard MIDI File, with a track for each voic
 await writeFile('score.mid', midiFile(parse(text)));
 ```
 
+## Staff notation
+
+### `musicXml(score: Score): string`
+
+Writes the score as MusicXML 4.0, with a part for each voice, for notation programs such as MuseScore.
+
+- Pitches are those that `playback` gives, on a treble clef, or a bass clef if the voice lies low. Keys are major, like `K:`; a key with more than seven sharps or flats is written as its equal, so G♯ becomes A♭.
+- A note and the `-` after it become one note, or tied notes where one sign cannot show the length. Beams are as the underlines were joined.
+- Repeats, endings, D.C. and the like, slurs, ties, tuplets, grace notes, hairpins, dynamics, tempo and lyrics are kept. A sign that counts for all voices is in the first part.
+- Bowing, fingers, strings, harmonics, trills, 打音 and 波音 (mordents), tremolo, fermatas, accents, breaths, double and triple tonguing and slides into a note use the signs of staff notation. 扫 and 拂 are arpeggios with their name. Any other marking is its Chinese name above the note.
+- 减字 and shakuhachi fingerings are written out, as an extra line of lyrics.
+- Headings and remarks go above the bar that follows. Subtitles, `I:` settings and remarks after the music are in `miscellaneous`, which programs may not show.
+- A bar that is too short is filled with rests. An `x` without a pitch is a rest.
+
+```ts
+await writeFile('score.musicxml', musicXml(parse(text)));
+```
+
 ## Guqin and shakuhachi
 
 These functions return a `Map` by note id. None of them changes the score.

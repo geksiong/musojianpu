@@ -4,6 +4,7 @@
 
 ### New
 
+- **MusicXML files.** `musicXml(score)` writes a score in staff notation, for MuseScore and other notation programs. In the editor it is in the new Save menu, with SVG and MIDI.
 - **Practice tools in the editor.** Loop a few bars, count in, hear a metronome, and silence voices to play along.
 
 ## 0.8.0 (2026-12-28)

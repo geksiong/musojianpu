@@ -51,7 +51,7 @@ export function midiFile(score: Score, options: PlaybackOptions = {}): Uint8Arra
   return new Uint8Array([...chunk('MThd', [0, 1, ...bytes16(tracks.length), ...bytes16(TICKS)]), ...tracks.flat()]);
 }
 
-function soundOf(score: Score, id: string, name = ''): { program: number; held: boolean } {
+export function soundOf(score: Score, id: string, name = ''): { program: number; held: boolean } {
   for (const hint of [`${id} ${name}`, score.header.settings.instrument ?? '']) {
     const found = PROGRAMS.find(([pattern]) => pattern.test(hint));
     if (found) return { program: found[1], held: found[2] ?? false };
@@ -113,7 +113,7 @@ function timing({ bars }: Playback): MidiEvent[] {
 }
 
 /** How many sharps a major key has, or flats below 0. Past seven it is written as the same key with flats, and the other way round. */
-function sharps(key: string): number {
+export function sharps(key: string): number {
   const n = 'FCGDAEB'.indexOf(key[0]!) - 1 + (key[1] === '#' ? 7 : key[1] === 'b' ? -7 : 0);
   return n > 7 ? n - 12 : n < -7 ? n + 12 : n;
 }
