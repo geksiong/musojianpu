@@ -1,6 +1,6 @@
 {
   "name": "musojianpu",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "description": "Jianpu (numbered notation) text format, parser, SVG renderer and playback",
   "license": "MIT AND OFL-1.1",
