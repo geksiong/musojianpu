@@ -1,5 +1,5 @@
 /** Bars and beats for practising: where a loop begins and ends, and when the metronome clicks. */
-import type { PlaybackBar } from '../src/index.js';
+import type { PlaybackBar } from './playback.js';
 
 export interface Beat {
   /** In seconds of the score. Beats that are counted in come before the place where playing starts, even below 0. */

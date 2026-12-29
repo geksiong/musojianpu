@@ -1,6 +1,9 @@
-/** Plays a score with sounds made on the spot, without samples. */
-import type { Playback, PlaybackNote, Score, Vibrato } from '../src/index.js';
+/** Plays a score in the browser with sounds made on the spot, without samples. A module of its own, as only this one needs a browser. */
+import type { Playback, PlaybackNote, Vibrato } from './playback.js';
 import type { Beat } from './practice.js';
+import type { Score } from './types.js';
+
+export { beatsOf, countIn, loopRange, type Beat } from './practice.js';
 
 /** `ringing` is the guqin, whose strings sound long enough to slide along. */
 type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
@@ -8,7 +11,7 @@ type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
 const AHEAD = 0.25;
 const LEAD_IN = 0.08;
 
-export function timbreOf(score: Score, voice: string): Timbre {
+function timbreOf(score: Score, voice: string): Timbre {
   const { name } = score.voices.find(v => v.id === voice) ?? {};
   for (const hint of [`${voice} ${name ?? ''}`, score.header.settings.instrument ?? '']) {
     if (/erhu|huqin|gaohu|zhonghu|banhu|jinghu|胡|violin|cello|提琴/i.test(hint)) return 'bowed';
@@ -22,26 +25,27 @@ export function timbreOf(score: Score, voice: string): Timbre {
 
 /** What to play. All times are in seconds of the score. */
 export interface Part {
-  from: number;
+  from?: number;
   /** Played over and over. `from` lies within it. */
   loop?: { from: number; to: number };
-  /** Beats to count before the start. */
-  lead: Beat[];
-  beats: Beat[];
+  /** Beats to count before the start, from `countIn`. */
+  lead?: Beat[];
+  /** The beats of the score, from `beatsOf`, for the metronome. */
+  beats?: Beat[];
 }
 
 export class Player {
   private context?: AudioContext;
   private bus?: GainNode;
-  private timer = 0;
+  private timer?: ReturnType<typeof setInterval>;
   private strings = new Map<string, { buffer: AudioBuffer; frequency: number }>();
   private noise?: AudioBuffer;
   private music?: Playback;
   private timbres = new Map<string, Timbre>();
   private voices = new Map<string, GainNode>();
-  private silent = new Set<string>();
+  private silent: ReadonlySet<string> = new Set();
   private next = 0;
-  private part: Part = { from: 0, lead: [], beats: [] };
+  private part: Required<Omit<Part, 'loop'>> & Pick<Part, 'loop'> = { from: 0, lead: [], beats: [] };
   private nextLead = 0;
   private nextBeat = 0;
   /** `position` in the score sounds at `time` of the audio clock. There is one for now and, close to the end of a loop, one for the next time round. */
@@ -50,7 +54,8 @@ export class Player {
   /** Clicks on every beat. */
   metronome = false;
 
-  constructor(private ended: () => void) {}
+  /** `ended` is called when the music is over, but not after `stop`. */
+  constructor(private ended: () => void = () => {}) {}
 
   get playing() { return this.bus !== undefined; }
 
@@ -69,6 +74,7 @@ export class Player {
     return position + Math.max(0, this.context!.currentTime - time) * this.rate;
   }
 
+  /** 1 is the tempo of the score. Can change while playing. */
   set speed(rate: number) {
     const { anchor, context } = this;
     if (this.playing && anchor && context && context.currentTime > anchor.time) {
@@ -79,18 +85,19 @@ export class Player {
     this.rate = rate;
   }
 
-  /** Voices that are not heard. */
-  set muted(voices: Set<string>) {
+  /** The ids of voices that are not heard. Can change while playing. */
+  set muted(voices: ReadonlySet<string>) {
     this.silent = voices;
     for (const [id, { gain }] of this.voices) gain.setTargetAtTime(voices.has(id) ? 0 : 1, this.context!.currentTime, 0.02);
   }
 
-  start(score: Score, music: Playback, part: Part) {
+  /** Browsers allow sound only after a click or key press, so call this from one. `music` is the `playback` of the score. */
+  start(score: Score, music: Playback, { from = 0, loop, lead = [], beats = [] }: Part = {}) {
     this.stop();
+    const part = this.part = { from, loop, lead, beats };
     const context = this.context ??= new AudioContext();
     void context.resume();
     this.music = music;
-    this.part = part;
     this.timbres = new Map(score.voices.map(v => [v.id, timbreOf(score, v.id)]));
     const bus = this.bus = context.createGain();
     bus.gain.value = 0.8;
@@ -106,7 +113,7 @@ export class Player {
     this.nextLead = 0;
     this.seek(part.from);
     this.schedule();
-    this.timer = window.setInterval(() => this.schedule(), 60);
+    this.timer = setInterval(() => this.schedule(), 60);
   }
 
   stop() {
@@ -116,6 +123,15 @@ export class Player {
     this.bus = undefined;
     bus.gain.setTargetAtTime(0, context.currentTime, 0.03);
     setTimeout(() => bus.disconnect(), 300);
+  }
+
+  /** Stops and gives the audio back to the browser. A later `start` begins afresh. */
+  close() {
+    this.stop();
+    void this.context?.close();
+    this.context = this.noise = undefined;
+    this.strings.clear();
+    this.voices.clear();
   }
 
   /** Goes to a place in the score, for the last of the anchors. */

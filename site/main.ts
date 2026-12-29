@@ -1,7 +1,6 @@
 import { JianziFont, midiFile, musicXml, parse, playback, render, renderPages, type Playback, type RenderOptions, type Score } from '../src/index.js';
 import fontUrl from '../fonts/JianZiPu.ttf?url';
-import { Player } from './player.js';
-import { beatsOf, countIn, loopRange } from './practice.js';
+import { beatsOf, countIn, loopRange, Player } from '../src/player.js';
 import { forget, fromLink, load, save, sources, toLink, type Source } from './scores.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;

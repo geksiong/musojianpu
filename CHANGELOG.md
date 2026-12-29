@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+### New
+
+- **A player for the browser.** `Player` in `musojianpu/player` plays a score with the sounds of the editor, with speed, loops, count-in, metronome and muting of voices. See the [API](docs/api.md#new-playerended---void).
+
 ## 0.9.1 (2026-12-29)
 
 ### Corrected

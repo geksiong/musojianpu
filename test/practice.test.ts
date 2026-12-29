@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { beatsOf, countIn, loopRange, type Beat } from '../site/practice.js';
+import { beatsOf, countIn, loopRange, type Beat } from '../src/practice.js';
 import { parse, playback } from '../src/index.js';
 
 const play = (text: string) => playback(parse(text));

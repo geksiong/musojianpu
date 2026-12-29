@@ -157,7 +157,34 @@ for (const { midi, start, duration } of notes) {
 }
 ```
 
-`site/player.ts` is a fuller example, with plucked, bowed and blown sounds.
+The player below does this with plucked, bowed and blown sounds.
+
+### `new Player(ended?: () => void)`
+
+Plays a score in the browser, with sounds made by Web Audio and no samples. It is a module of its own, so the rest of the library also works without a browser.
+
+```ts
+import { parse, playback } from 'musojianpu';
+import { Player } from 'musojianpu/player';
+
+const player = new Player(() => showStopped());
+const score = parse(text);
+button.onclick = () => player.start(score, playback(score));
+```
+
+| Member | |
+|---|---|
+| `start(score, music, part?)` | Plays from the start, or `part`: `from` in seconds, `loop` (`{ from, to }`, played over and over), `lead` (beats to count in) and `beats` (for the metronome). Browsers allow sound only after a click or key press |
+| `stop()` | Stops. `ended` is only called when the music is over |
+| `close()` | Stops and frees the audio, for when the player is no longer needed |
+| `playing`, `position` | Whether it plays, and where: in seconds of the score, whatever the speed. Compare `position` with `events` to highlight notes |
+| `speed = 1` | How fast, also while playing. The pitch stays the same |
+| `muted = new Set()` | The ids of voices that are not heard, also while playing |
+| `metronome = false` | Clicks on the `beats` |
+
+The sound follows the name of the voice, or else `I:instrument`: bowed, blown, the long ringing guqin, or plucked, which is also for scores that name none.
+
+For the options of `start`, the same module has `loopRange(bars, duration, first, last)` for a loop from one bar to another, `countIn(bars, from)` for the beats before a start, and `beatsOf(bars)` for all beats. They take the `bars` of `playback`.
 
 ### `midiFile(score: Score, options?: PlaybackOptions): Uint8Array`
 
