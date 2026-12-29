@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+### Corrected
+
+- The example scores: wrong notes in 茉莉花 (the second half), 送别, 欢乐颂 and 友谊地久天长, which now also has its chorus; the words under 美丽的; 揉弦 on open strings; and a 打音 on the lowest note of the xiao study. A test now compares the four tunes with printed versions.
+
 ## 0.9.0 (2026-12-29)
 
 ### New
