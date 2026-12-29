@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.9.0 (2026-12-29)
 
 ### New
 
