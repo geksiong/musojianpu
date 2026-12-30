@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+### Changed
+
+- **Every instrument has its own sound in the player.** Pipa, liuqin, ruan and yangqin no longer sound like the guzheng, and dizi, xiao, shakuhachi, flute, suona, sheng and voice no longer like each other. Gaohu, zhonghu, banhu, jinghu, violin and cello differ from the erhu. Erhu, guzheng and guqin are as they were.
+
 ## 0.10.0 (2026-12-29)
 
 ### New

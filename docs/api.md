@@ -182,7 +182,13 @@ button.onclick = () => player.start(score, playback(score));
 | `muted = new Set()` | The ids of voices that are not heard, also while playing |
 | `metronome = false` | Clicks on the `beats` |
 
-The sound follows the name of the voice, or else `I:instrument`: bowed, blown, the long ringing guqin, or plucked, which is also for scores that name none.
+The sound follows the name of the voice, or else `I:instrument`, in Chinese or pinyin:
+
+- bowed: erhu, gaohu, zhonghu, banhu, jinghu, violin, cello
+- blown: dizi, xiao, shakuhachi, flute, suona, sheng, and voice
+- plucked or struck: guzheng, guqin, pipa, liuqin, ruan, yangqin
+
+Scores that name no instrument sound like the guzheng, or like the guqin if they have 减字.
 
 For the options of `start`, the same module has `loopRange(bars, duration, first, last)` for a loop from one bar to another, `countIn(bars, from)` for the beats before a start, and `beatsOf(bars)` for all beats. They take the `bars` of `playback`.
 

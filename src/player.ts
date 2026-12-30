@@ -1,27 +1,13 @@
 /** Plays a score in the browser with sounds made on the spot, without samples. A module of its own, as only this one needs a browser. */
 import type { Playback, PlaybackNote, Vibrato } from './playback.js';
 import type { Beat } from './practice.js';
+import { instrumentOf, soundOf, type HeldSound, type Instrument, type StringSound } from './sounds.js';
 import type { Score } from './types.js';
 
 export { beatsOf, countIn, loopRange, type Beat } from './practice.js';
 
-/** `ringing` is the guqin, whose strings sound long enough to slide along. */
-type Timbre = 'plucked' | 'ringing' | 'bowed' | 'blown';
-
 const AHEAD = 0.25;
 const LEAD_IN = 0.08;
-
-function timbreOf(score: Score, voice: string): Timbre {
-  const { name } = score.voices.find(v => v.id === voice) ?? {};
-  for (const hint of [`${voice} ${name ?? ''}`, score.header.settings.instrument ?? '']) {
-    if (/erhu|huqin|gaohu|zhonghu|banhu|jinghu|胡|violin|cello|提琴/i.test(hint)) return 'bowed';
-    if (/dizi|xiao|flute|shakuhachi|suona|sheng|笛|[箫簫]|尺八|[唢嗩]|笙|voice|vocal|[唱声聲]/i.test(hint)) return 'blown';
-    if (/guqin|古琴|七弦琴/i.test(hint)) return 'ringing';
-    if (/guzheng|pipa|yangqin|ruan|liuqin|琴|[筝箏]|琵琶|阮/i.test(hint)) return 'plucked';
-  }
-  const jianzi = score.blocks.some(b => b.kind === 'music' && b.voice === voice && b.measures.some(m => m.items.some(i => i.kind === 'note' && i.jianzi)));
-  return jianzi ? 'ringing' : 'plucked';
-}
 
 /** What to play. All times are in seconds of the score. */
 export interface Part {
@@ -41,7 +27,8 @@ export class Player {
   private strings = new Map<string, { buffer: AudioBuffer; frequency: number }>();
   private noise?: AudioBuffer;
   private music?: Playback;
-  private timbres = new Map<string, Timbre>();
+  private waves = new Map<HeldSound['wave'], PeriodicWave>();
+  private instruments = new Map<string, Instrument>();
   private voices = new Map<string, GainNode>();
   private silent: ReadonlySet<string> = new Set();
   private next = 0;
@@ -98,14 +85,16 @@ export class Player {
     const context = this.context ??= new AudioContext();
     void context.resume();
     this.music = music;
-    this.timbres = new Map(score.voices.map(v => [v.id, timbreOf(score, v.id)]));
+    this.instruments = new Map(score.voices.map(v => [v.id, instrumentOf(score, v.id)]));
     const bus = this.bus = context.createGain();
     bus.gain.value = 0.8;
     const limiter = context.createDynamicsCompressor();
     bus.connect(limiter).connect(context.destination);
     this.voices = new Map(score.voices.map(({ id }) => {
       const gain = new GainNode(context, { gain: this.silent.has(id) ? 0 : 1 });
-      gain.connect(bus);
+      const { body = [], level = 1 } = soundOf(this.instruments.get(id)!);
+      const last = body.reduce<AudioNode>((from, [frequency, gain, Q]) => from.connect(new BiquadFilterNode(context, { type: 'peaking', frequency, gain, Q })), gain);
+      last.connect(new GainNode(context, { gain: level })).connect(bus);
       return [id, gain];
     }));
     const position = Math.min(part.from, part.lead[0]?.at ?? part.from);
@@ -131,6 +120,7 @@ export class Player {
     void this.context?.close();
     this.context = this.noise = undefined;
     this.strings.clear();
+    this.waves.clear();
     this.voices.clear();
   }
 
@@ -147,7 +137,7 @@ export class Player {
     // What is held over from before is still heard, unless it was plucked.
     for (const note of notes.slice(0, this.next)) {
       const left = note.start + note.duration - from;
-      if (left < 0.05 || !/bowed|blown/.test(this.timbres.get(note.voice)!)) continue;
+      if (left < 0.05 || soundOf(this.instruments.get(note.voice)!).kind === 'string') continue;
       const { id, voice, velocity, colour, flutter } = note;
       this.play({ id, voice, velocity, colour, flutter, start: from, duration: left, midi: note.midi + (note.bend?.at(-1)?.semitones ?? 0) });
     }
@@ -203,21 +193,25 @@ export class Player {
     const loudness = (note.velocity / 127) ** 1.6;
     const out = context.createGain();
     const voice = this.voices.get(note.voice)!;
-    const timbre = this.timbres.get(note.voice);
-    if (timbre === 'plucked' || timbre === 'ringing') {
+    const instrument = this.instruments.get(note.voice)!;
+    const sound = soundOf(instrument);
+    if (sound.kind === 'string') {
       // Once plucked, a string can only fade by itself.
       out.connect(voice);
-      const { buffer, frequency: own } = this.string(note.midi, timbre === 'ringing', note.colour);
-      const source = new AudioBufferSourceNode(context, { buffer, playbackRate: frequency / own });
-      this.bend(source.playbackRate, note, at, frequency / own);
+      const { buffer, frequency: own } = this.string(note.midi, instrument, sound, note.colour);
       const end = at + duration + 0.25;
-      out.gain.setValueAtTime(loudness * 0.9, at);
+      const course = sound.course ?? [0];
+      out.gain.setValueAtTime(loudness * 0.9 / Math.sqrt(course.length), at);
       out.gain.setTargetAtTime(0, at + duration, 0.1);
-      const speed = frequency / own;
-      note.vibrato?.forEach(v => this.swing(source.playbackRate, v, at, speed * Math.LN2 / 12));
-      source.connect(out);
-      source.start(at);
-      source.stop(end + 0.3);
+      for (const cents of course) {
+        const speed = frequency / own * 2 ** (cents / 1200);
+        const source = new AudioBufferSourceNode(context, { buffer, playbackRate: speed });
+        this.bend(source.playbackRate, note, at, speed);
+        note.vibrato?.forEach(v => this.swing(source.playbackRate, v, at, speed * Math.LN2 / 12));
+        source.connect(out);
+        source.start(at);
+        source.stop(end + 0.3);
+      }
       return;
     }
 
@@ -237,9 +231,10 @@ export class Player {
       tongue.start(at);
       tongue.stop(at + duration + 0.3);
     }
-    const bowed = timbre === 'bowed';
-    const attack = Math.min(note.grace ? 0.015 : bowed ? 0.06 : 0.04, duration / 4);
-    const peak = loudness * (bowed ? 0.2 : 0.34) * (note.colour === 'harmonic' ? 0.8 : 1);
+    const { wave } = sound;
+    const rich = wave === 'sawtooth';
+    const attack = Math.min(note.grace ? 0.015 : sound.attack, duration / 4);
+    const peak = loudness * (rich ? 0.2 : 0.34) * (note.colour === 'harmonic' ? 0.8 : 1);
     const end = at + duration;
     out.gain.setValueAtTime(0, at);
     out.gain.linearRampToValueAtTime(peak, at + attack);
@@ -247,12 +242,12 @@ export class Player {
     out.gain.setTargetAtTime(0, Math.max(at + attack, end - 0.02), 0.03);
     // A harmonic is close to a pure tone.
     const pure = note.colour === 'harmonic';
-    const tone = new OscillatorNode(context, { type: pure ? bowed ? 'triangle' : 'sine' : bowed ? 'sawtooth' : 'triangle', frequency });
+    const tone = new OscillatorNode(context, pure ? { type: rich ? 'triangle' : 'sine', frequency } : rich ? { type: wave, frequency } : { frequency, periodicWave: this.wave(wave) });
     this.bend(tone.frequency, note, at, frequency);
-    const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * (bowed ? 5 : 4)), Q: 0.8 });
+    const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: Math.min(9000, frequency * sound.open), Q: 0.8 });
     tone.connect(filter).connect(out);
     // Players let a held note swing a little even where nothing is written.
-    const natural: Vibrato[] = note.duration > 0.5 && !note.grace ? [{ at: 0.25, duration: note.duration - 0.25, rate: 5, low: -0.06, high: 0.06 }] : [];
+    const natural: Vibrato[] = sound.swing && note.duration > 0.5 && !note.grace ? [{ at: 0.25, duration: note.duration - 0.25, rate: 5, low: -sound.swing, high: sound.swing }] : [];
     (note.vibrato ?? (note.covered ? [] : natural)).forEach(v => this.swing(tone.detune, v, at, 100));
     if (note.covered) {
       const muffle = context.createGain();
@@ -269,10 +264,15 @@ export class Player {
         }
       }
     }
-    if (!bowed) {
+    if (sound.air) {
       const breath = new AudioBufferSourceNode(context, { buffer: this.breath(), loop: true });
       const band = new BiquadFilterNode(context, { type: 'bandpass', frequency: frequency * 2, Q: 1.5 });
-      breath.connect(band).connect(new GainNode(context, { gain: 0.16 })).connect(out);
+      const air = new GainNode(context, { gain: sound.air });
+      if (sound.chiff && !note.grace) {
+        air.gain.setValueAtTime(sound.air * sound.chiff, at);
+        air.gain.setTargetAtTime(sound.air, at + attack, 0.04);
+      }
+      breath.connect(band).connect(air).connect(out);
       breath.start(at, Math.random());
       breath.stop(end + 0.3);
     }
@@ -310,33 +310,42 @@ export class Player {
     }
   }
 
-  /** A plucked string by Karplus and Strong: a burst of noise that goes round and loses its edge. */
-  private string(midi: number, ringing: boolean, colour?: PlaybackNote['colour']) {
-    const id = `${midi}${ringing}${colour}`;
+  /** A plucked string by Karplus and Strong: a short sound that goes round and loses its edge. */
+  private string(midi: number, instrument: Instrument, sound: StringSound, colour?: PlaybackNote['colour']) {
+    const id = `${midi} ${instrument} ${colour}`;
     let string = this.strings.get(id);
     if (!string) {
       const rate = this.context!.sampleRate;
       const frequency = 440 * 2 ** ((midi - 69) / 12);
       if (colour === 'harmonic' || colour === 'twisted') {
-        this.strings.set(id, string = { buffer: this.partials(frequency, colour, ringing), frequency });
+        this.strings.set(id, string = { buffer: this.partials(frequency, colour, !!sound.long), frequency });
         return string;
       }
-      const period = Math.max(2, Math.round(rate / frequency - 0.5));
-      const buffer = this.context!.createBuffer(1, rate * (ringing ? 8 : 4), rate);
+      const period = Math.max(2, Math.round(rate / frequency - sound.dull));
+      const buffer = this.context!.createBuffer(1, rate * sound.length, rate);
       const data = buffer.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < period; i++) data[i] = last = last * 0.45 + (Math.random() * 2 - 1) * 0.55;
+      if (sound.touch) {
+        const { place, soft } = sound.touch;
+        for (let n = 1; n < period / 2; n++) {
+          const amount = Math.sin(Math.PI * n * place) / n ** soft;
+          const phase = Math.random() * 2 * Math.PI;
+          for (let i = 0; i < period; i++) data[i]! += amount * Math.sin(2 * Math.PI * n * i / period + phase);
+        }
+      } else {
+        let last = 0;
+        for (let i = 0; i < period; i++) data[i] = last = last * 0.45 + (Math.random() * 2 - 1) * 0.55;
+      }
       let mean = 0;
       for (let i = 0; i < period; i++) mean += data[i]! / period;
       for (let i = 0; i < period; i++) data[i]! -= mean;
-      const keep = 0.001 ** (1 / (frequency * (colour === 'choked' ? 0.22 : ringing ? 14 : Math.min(6, 900 / frequency + 1.2))));
-      for (let i = period; i < data.length; i++) data[i] = keep * 0.5 * (data[i - period]! + (data[i - period - 1] ?? 0));
+      const keep = 0.001 ** (1 / (frequency * (colour === 'choked' ? 0.22 : Math.min(sound.ring.most, sound.ring.base + sound.ring.fall / frequency))));
+      for (let i = period; i < data.length; i++) data[i] = keep * ((1 - sound.dull) * data[i - period]! + sound.dull * (data[i - period - 1] ?? 0));
       // A nail against the string makes it rattle.
       if (colour === 'choked') for (let i = 0; i < data.length; i++) data[i] = Math.tanh(data[i]! * 6) * 0.6 + (Math.random() - 0.5) * 0.5 * Math.exp(-i / rate / 0.03);
       let top = 0;
       for (const v of data) top = Math.max(top, Math.abs(v));
       for (let i = 0; i < data.length; i++) data[i]! *= 0.7 / top;
-      this.strings.set(id, string = { buffer, frequency: rate / (period + 0.5) });
+      this.strings.set(id, string = { buffer, frequency: rate / (period + sound.dull) });
     }
     return string;
   }
@@ -365,6 +374,12 @@ export class Player {
     const tail = data.length - rate * 0.05;
     for (let i = 0; i < data.length; i++) data[i]! *= level / top * Math.min(1, i / attack) * (i > tail ? (data.length - i) / (data.length - tail) : 1);
     return buffer;
+  }
+
+  private wave(loudness: number[]) {
+    let wave = this.waves.get(loudness);
+    if (!wave) this.waves.set(loudness, wave = new PeriodicWave(this.context!, { imag: [0, ...loudness], real: [0, ...loudness.map(() => 0)] }));
+    return wave;
   }
 
   private breath() {
